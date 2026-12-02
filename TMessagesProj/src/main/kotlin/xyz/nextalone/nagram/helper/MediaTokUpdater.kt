@@ -816,7 +816,12 @@ object MediaTokUpdater {
                     setRequestProperty("Accept", "application/vnd.github+json")
                 }
             }
-            val code = conn.responseCode
+            val code = try {
+                conn.responseCode
+            } catch (e: Throwable) {
+                conn.disconnect()
+                throw e
+            }
             if (code == HttpURLConnection.HTTP_MOVED_PERM ||
                 code == HttpURLConnection.HTTP_MOVED_TEMP ||
                 code == HttpURLConnection.HTTP_SEE_OTHER ||
@@ -825,7 +830,7 @@ object MediaTokUpdater {
                 val loc = conn.getHeaderField("Location").orEmpty()
                 conn.disconnect()
                 if (loc.isBlank()) throw IllegalStateException("Пустой редирект")
-                current = loc
+                current = URL(URL(current), loc).toString()
                 redirects++
                 continue
             }

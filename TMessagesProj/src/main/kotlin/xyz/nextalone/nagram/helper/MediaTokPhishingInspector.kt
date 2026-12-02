@@ -12,6 +12,7 @@ import org.telegram.messenger.MessageObject
 import org.telegram.tgnet.TLRPC
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.Theme
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URI
@@ -64,15 +65,16 @@ object MediaTokPhishingInspector {
     )
 
     private val shorteners = setOf(
-        "bit.ly", "tinyurl.com", "t.co", "clck.ru", "goo.su", "cutt.ly", "is.gd",
-        "rb.gy", "rebrand.ly", "vk.cc", "ow.ly", "shorturl.at", "u.to", "tiny.cc",
+        "bit.ly", "tinyurl.com", "t.co", "goo.gl", "clck.ru", "goo.su", "cutt.ly", "is.gd",
+        "rb.gy", "rebrand.ly", "vk.cc", "ow.ly", "buff.ly", "shorturl.at", "u.to", "tiny.cc",
         "surl.li", "soo.gd", "lnkd.in", "shrtco.de", "qps.ru", "cli.co"
     )
 
     private val riskyTlds = setOf(
         ".xyz", ".top", ".click", ".buzz", ".tk", ".ml", ".ga", ".cf", ".gq",
         ".cfd", ".sbs", ".icu", ".vip", ".cyou", ".monster", ".pw", ".rest",
-        ".cam", ".fit", ".loan", ".work", ".zip", ".mov"
+        ".cam", ".fit", ".loan", ".work", ".zip", ".mov", ".link", ".ph",
+        ".shop", ".store", ".live", ".club", ".ws"
     )
 
     private val twoLevelSuffixes = setOf(
@@ -152,7 +154,17 @@ object MediaTokPhishingInspector {
             val trimmed = raw?.trim()?.trim('(', ')', '[', ']', '<', '>', '"', '\'', '.', ',', '!', '?', ';', ':') ?: return
             if (trimmed.isEmpty() || trimmed.length > 2048) return
             val lower = trimmed.lowercase(Locale.ROOT)
-            val norm = if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("tg://") || lower.startsWith("ton://")) {
+            val norm = if (
+                lower.startsWith("http://") ||
+                lower.startsWith("https://") ||
+                lower.startsWith("tg://") ||
+                lower.startsWith("ton://") ||
+                lower.startsWith("javascript:") ||
+                lower.startsWith("data:") ||
+                lower.startsWith("file:") ||
+                lower.startsWith("vbscript:") ||
+                lower.startsWith("about:")
+            ) {
                 trimmed
             } else {
                 "https://$trimmed"
@@ -250,7 +262,7 @@ object MediaTokPhishingInspector {
 
     private fun isPrivateOrLocalHost(host: String): Boolean {
         val h = host.lowercase(Locale.ROOT).trim()
-        if (h.isEmpty() || h == "localhost" || h.endsWith(".local") || h.endsWith(".internal")) return true
+        if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true
         return try {
             val addrs = InetAddress.getAllByName(h)
             addrs.any { addr ->
@@ -266,6 +278,15 @@ object MediaTokPhishingInspector {
                         (a0 == 192 && a1 == 168) ||
                         (a0 == 169 && a1 == 254) ||
                         (a0 == 100 && a1 in 64..127)
+                } else if (b.size == 16) {
+                    val b0 = b[0].toInt() and 0xFF
+                    val b1 = b[1].toInt() and 0xFF
+                    // Block IPv6 ULA fc00::/7 and site-local fec0::/10
+                    if ((b0 and 0xFE) == 0xFC || (b0 == 0xFE && (b1 and 0xC0) == 0xC0)) {
+                        true
+                    } else {
+                        false
+                    }
                 } else {
                     false
                 }
@@ -296,17 +317,31 @@ object MediaTokPhishingInspector {
             }
         }
 
-        if (lowerUrl.startsWith("javascript:") || lowerUrl.startsWith("data:") || lowerUrl.startsWith("file:")) {
-            add(95, "Опасная схема ссылки (${lowerUrl.take(12)})")
+        if (lowerUrl.startsWith("javascript:") || lowerUrl.startsWith("data:") || lowerUrl.startsWith("file:") || lowerUrl.startsWith("vbscript:") || lowerUrl.startsWith("about:")) {
+            add(95, "Опасная схема ссылки (${lowerUrl.take(14)})")
         }
 
-        val disp = link.displayText?.trim()?.lowercase(Locale.ROOT)
-        if (!disp.isNullOrEmpty() && disp.contains('.') && !disp.contains(' ')) {
-            val dispHost = extractHost(if (disp.startsWith("http")) disp else "https://$disp")
-            val dispReg = registrableDomain(dispHost)
+        val dispRaw = link.displayText?.trim()
+        if (!dispRaw.isNullOrEmpty()) {
+            val dispLow = dispRaw.lowercase(Locale.ROOT)
             val realReg = registrableDomain(host)
-            if (dispReg.isNotEmpty() && realReg.isNotEmpty() && dispReg != realReg) {
-                add(85, "Скрытая подмена ссылки: показано «$dispHost», а ведёт на «$host»")
+            val candHosts = ArrayList<String>()
+            if (dispLow.contains('.') && !dispLow.contains(' ')) {
+                candHosts.add(extractHost(if (dispLow.startsWith("http")) dispLow else "https://$dispLow"))
+            } else {
+                for (m in plainUrlRegex.findAll(dispRaw).take(4)) {
+                    val cand = m.value.trim('(', ')', '[', ']', '<', '>', '"', '\'', '.', ',', '!', '?', ';', ':')
+                    if (cand.contains('.')) {
+                        candHosts.add(extractHost(if (cand.startsWith("http", true)) cand else "https://$cand"))
+                    }
+                }
+            }
+            for (dispHost in candHosts) {
+                val dispReg = registrableDomain(dispHost)
+                if (dispReg.isNotEmpty() && realReg.isNotEmpty() && dispReg != realReg) {
+                    add(85, "Скрытая подмена ссылки: показано «$dispHost», а ведёт на «$host»")
+                    break
+                }
             }
         }
 
@@ -323,12 +358,30 @@ object MediaTokPhishingInspector {
             add(55, "Punycode-домен ($host) — возможна маскировка под известный сайт")
         }
 
+        var hasAtAuthority = false
         try {
             val uri = URI(target)
             if (!uri.userInfo.isNullOrEmpty()) {
-                add(70, "В адресе использован «@» для маскировки настоящего домена")
+                hasAtAuthority = true
             }
         } catch (_: Throwable) {
+        }
+        if (!hasAtAuthority) {
+            val schemePos = lowerUrl.indexOf("://")
+            if (schemePos >= 0) {
+                val after = lowerUrl.substring(schemePos + 3)
+                var endAuth = after.length
+                for (sep in charArrayOf('/', '?', '#')) {
+                    val idx = after.indexOf(sep)
+                    if (idx in 0 until endAuth) endAuth = idx
+                }
+                if (after.substring(0, endAuth).contains('@')) {
+                    hasAtAuthority = true
+                }
+            }
+        }
+        if (hasAtAuthority) {
+            add(70, "В адресе использован «@» для маскировки настоящего домена")
         }
 
         if (host.isNotEmpty() && isIpHost(host)) {
@@ -490,9 +543,12 @@ object MediaTokPhishingInspector {
 
         if (localPrimary.isIpLogger) return
 
+        val activityRef = WeakReference(activity)
+        val dialogRef = WeakReference(dialog)
+
         val worker = Thread {
             try {
-                // 1. Safe redirect chain (max 5 hops, HEAD, no cookies, SSRF + IP-logger guard)
+                // 1. Safe redirect chain (max 5 hops, HEAD with GET fallback, no cookies, SSRF + IP-logger guard)
                 var curUrl = primary.url
                 var hops = 0
                 var blockedReason: String? = null
@@ -509,32 +565,54 @@ object MediaTokPhishingInspector {
                         blockedReason = "Редирект ведёт на локальный/приватный хост ($host)"
                         break
                     }
-                    var conn: HttpURLConnection? = null
-                    var nextLoc: String? = null
-                    try {
-                        conn = (URL(curUrl).openConnection() as HttpURLConnection).apply {
-                            requestMethod = "HEAD"
-                            instanceFollowRedirects = false
-                            connectTimeout = 4000
-                            readTimeout = 4000
-                            setRequestProperty("User-Agent", "MediaTok-LinkGuard/1.0")
-                        }
-                        val code = conn.responseCode
-                        if (code in 300..399) {
-                            val loc = conn.getHeaderField("Location")
-                            if (!loc.isNullOrBlank()) {
-                                nextLoc = URL(URL(curUrl), loc).toString()
+                    fun probeOnce(method: String): Pair<String?, Int> {
+                        var conn: HttpURLConnection? = null
+                        return try {
+                            conn = (URL(curUrl).openConnection() as HttpURLConnection).apply {
+                                requestMethod = method
+                                instanceFollowRedirects = false
+                                connectTimeout = 4000
+                                readTimeout = 4000
+                                setRequestProperty("User-Agent", "MediaTok-LinkGuard/1.0")
+                                if (method == "GET") {
+                                    setRequestProperty("Range", "bytes=0-0")
+                                }
                             }
+                            val code = conn.responseCode
+                            val loc = if (code in 300..399) conn.getHeaderField("Location") else null
+                            val resolved = if (!loc.isNullOrBlank()) URL(URL(curUrl), loc).toString() else null
+                            Pair(resolved, code)
+                        } catch (_: Throwable) {
+                            Pair(null, 0)
+                        } finally {
+                            conn?.disconnect()
                         }
-                    } catch (_: Throwable) {
-                    } finally {
-                        conn?.disconnect()
+                    }
+                    var (nextLoc, statusCode) = probeOnce("HEAD")
+                    if (nextLoc.isNullOrBlank() && (statusCode == 405 || statusCode == 501)) {
+                        val fallback = probeOnce("GET")
+                        nextLoc = fallback.first
                     }
                     if (!nextLoc.isNullOrBlank() && nextLoc != curUrl) {
                         curUrl = nextLoc
                         hops++
                     } else {
                         break
+                    }
+                }
+
+                // Final-hop SSRF & IP-logger guard after redirect loop exit
+                if (blockedReason == null) {
+                    val finalLow = curUrl.lowercase(Locale.ROOT)
+                    if (finalLow.startsWith("http://") || finalLow.startsWith("https://")) {
+                        val fh = extractHost(curUrl)
+                        if (fh.isNotEmpty()) {
+                            if (detectIpLogger(fh) != null) {
+                                blockedReason = "Редирект ведёт на IP-логгер ($fh) — переход остановлен"
+                            } else if (isPrivateOrLocalHost(fh)) {
+                                blockedReason = "Редирект ведёт на локальный/приватный хост ($fh)"
+                            }
+                        }
                     }
                 }
 
@@ -559,7 +637,9 @@ object MediaTokPhishingInspector {
                 val rdapPtsRef = AtomicInteger(0)
                 val rdapReasonRef = AtomicReference<String?>(null)
 
-                if (finalHost.isNotEmpty() && !isIpHost(finalHost)) {
+                val finalLower = finalTarget.lowercase(Locale.ROOT)
+                val isFinalHttp = finalLower.startsWith("http://") || finalLower.startsWith("https://")
+                if (blockedReason == null && isFinalHttp && finalHost.isNotEmpty() && finalHost.contains('.') && !isIpHost(finalHost)) {
                     val latch = CountDownLatch(2)
 
                     // 2a. Cloudflare Security 1.1.1.2 DoH
@@ -692,8 +772,10 @@ object MediaTokPhishingInspector {
                 reportRef.set(updatedText)
 
                 AndroidUtilities.runOnUIThread {
-                    if (!activity.isFinishing && !activity.isDestroyed && dialog.isShowing) {
-                        dialog.setMessage(updatedText)
+                    val act = activityRef.get()
+                    val dlg = dialogRef.get()
+                    if (act != null && dlg != null && !act.isFinishing && !act.isDestroyed && dlg.isShowing) {
+                        dlg.setMessage(updatedText)
                     }
                 }
             } catch (_: Throwable) {
