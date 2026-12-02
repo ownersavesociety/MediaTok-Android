@@ -478,6 +478,7 @@ public class ChatActivity extends BaseFragment implements
     public final static int nkbtn_setReminder = 2029;
     public final static int nkbtn_sticker_copy = 2031;
     public final static int nkbtn_sticker_copy_png = 2032;
+    public final static int nkbtn_check_phishing = 2033;
 
 
     public int shareAlertDebugMode = DEBUG_SHARE_ALERT_MODE_NORMAL;
@@ -35370,6 +35371,12 @@ public class ChatActivity extends BaseFragment implements
                 getMediaDataController().addRecentSticker(MediaDataController.TYPE_FAVE, selectedObject, selectedObject.getDocument(), (int) (System.currentTimeMillis() / 1000), true);
                 break;
             }
+            case nkbtn_check_phishing: {
+                if (selectedObject != null && getParentActivity() != null) {
+                    xyz.nextalone.nagram.helper.MediaTokPhishingInspector.inspectMessage(getParentActivity(), selectedObject, themeDelegate);
+                }
+                break;
+            }
             case OPTION_COPY_LINK: {
                 TLRPC.TL_channels_exportMessageLink req = new TLRPC.TL_channels_exportMessageLink();
                 if (selectedObject == replyingMessageObject && isComments) {
@@ -48800,6 +48807,11 @@ public class ChatActivity extends BaseFragment implements
                     items.add(LocaleController.getString(R.string.CopyLink));
                     options.add(nkbtn_copy_link_in_pm);
                     icons.add(R.drawable.msg_link);
+                }
+                if (selectedObject != null && xyz.nextalone.nagram.helper.MediaTokPhishingInspector.hasLinks(selectedObject)) {
+                    items.add("Проверить на фишинг");
+                    options.add(nkbtn_check_phishing);
+                    icons.add(R.drawable.msg_info);
                 }
                 if (selectedObject != null && selectedObject.messageOwner != null && selectedObject.messageOwner.action == null && currentChat != null && currentChat.forum && !isTopic && selectedObject.messageOwner != null && selectedObject.messageOwner.reply_to != null && selectedObject.messageOwner.reply_to.forum_topic) {
                     items.add(LocaleController.getString(R.string.ViewInTopic));

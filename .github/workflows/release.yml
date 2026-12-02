@@ -71,6 +71,8 @@ jobs:
           cache-read-only: false
 
       - name: Build Release APKs
+        env:
+          MEDIATOK_BUILD_NUMBER: ${{ github.run_number }}
         run: |
           ./gradlew TMessagesProj:assembleRelease --build-cache --no-configuration-cache
           mkdir -p dist

@@ -82,7 +82,7 @@ public class NekoDebugSettingsActivity extends BaseNekoXSettingsActivity {
     // 检查更新
     private final AbstractConfigCell checkUpdateRow = cellGroup.appendCell(new ConfigCellText("CheckUpdate", () -> {
         if (getParentActivity() == null) return;
-        Browser.openUrl(getParentActivity(), "tg://update");
+        xyz.nextalone.nagram.helper.MediaTokUpdater.checkForUpdate(getParentActivity(), true);
     }));
 
     // 自动更新通道

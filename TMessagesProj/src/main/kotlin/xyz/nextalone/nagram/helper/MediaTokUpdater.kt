@@ -33,6 +33,7 @@ import java.io.FileOutputStream
 import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -43,6 +44,9 @@ object MediaTokUpdater {
     private const val PREFS_NAME = "mediatok_prefs"
     private const val KEY_AUTO_CHECK = "mt_updater_auto_check_v1"
     private const val KEY_INSTALLED_TAG = "mt_updater_installed_tag"
+    private const val KEY_PENDING_TAG = "mt_updater_pending_tag"
+    private const val KEY_PENDING_BUILD_TS = "mt_updater_pending_build_ts"
+    private const val KEY_PENDING_PRE_INSTALL_TIME = "mt_updater_pending_pre_install_time"
     private const val KEY_LAST_TAG = "mt_updater_last_tag"
     private const val KEY_LAST_NOTES = "mt_updater_last_notes"
     private const val KEY_LAST_VERSION = "mt_updater_last_version"
@@ -63,23 +67,42 @@ object MediaTokUpdater {
         val publishedAtMs: Long,
         val apkName: String,
         val apkUrl: String,
-        val apkSizeBytes: Long
+        val apkSizeBytes: Long,
+        val apkSha256: String = ""
     )
 
     private fun prefs(): SharedPreferences =
         ApplicationLoader.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    private fun isActivityAlive(activity: Activity?): Boolean =
+        activity != null && !activity.isFinishing && !activity.isDestroyed
+
     @JvmStatic
-    fun isAutoCheckEnabled(): Boolean = prefs().getBoolean(KEY_AUTO_CHECK, true)
+    fun isAutoCheckEnabled(): Boolean {
+        val sp = prefs()
+        if (sp.contains(KEY_AUTO_CHECK)) {
+            return sp.getBoolean(KEY_AUTO_CHECK, true)
+        }
+        return tw.nekomimi.nekogram.NekoXConfig.autoUpdateReleaseChannel != 0
+    }
 
     @JvmStatic
     fun setAutoCheckEnabled(enabled: Boolean) {
-        prefs().edit().putBoolean(KEY_AUTO_CHECK, enabled).apply()
+        val sp = prefs()
+        if (!sp.contains(KEY_AUTO_CHECK) || sp.getBoolean(KEY_AUTO_CHECK, true) != enabled) {
+            sp.edit().putBoolean(KEY_AUTO_CHECK, enabled).apply()
+        }
+        val curChannel = tw.nekomimi.nekogram.NekoXConfig.autoUpdateReleaseChannel
+        if (!enabled && curChannel != 0) {
+            tw.nekomimi.nekogram.NekoXConfig.setAutoUpdateReleaseChannel(0)
+        } else if (enabled && curChannel == 0) {
+            tw.nekomimi.nekogram.NekoXConfig.setAutoUpdateReleaseChannel(1)
+        }
     }
 
     @JvmStatic
     fun checkOnStartup(activity: Activity?) {
-        if (activity == null || activity.isFinishing) return
+        if (!isActivityAlive(activity)) return
         if (!isAutoCheckEnabled()) return
         if (!startupChecked.compareAndSet(false, true)) return
         checkForUpdate(activity, manual = false)
@@ -87,7 +110,7 @@ object MediaTokUpdater {
 
     @JvmStatic
     fun checkForUpdate(activity: Activity?, manual: Boolean) {
-        if (activity == null || activity.isFinishing) return
+        if (!isActivityAlive(activity)) return
         if (!checkInFlight.compareAndSet(false, true)) {
             if (manual) toast("Проверка обновлений уже выполняется…")
             return
@@ -116,7 +139,7 @@ object MediaTokUpdater {
                 val newer = isRemoteNewer(release)
                 AndroidUtilities.runOnUIThread {
                     val act = actRef.get()
-                    if (act == null || act.isFinishing) return@runOnUIThread
+                    if (!isActivityAlive(act) || act == null) return@runOnUIThread
                     if (newer) {
                         showUpdateAvailableDialog(act, release)
                     } else if (manual) {
@@ -145,7 +168,7 @@ object MediaTokUpdater {
 
     @JvmStatic
     fun openUpdateSettingsDialog(activity: Activity?) {
-        if (activity == null || activity.isFinishing) return
+        if (!isActivityAlive(activity) || activity == null) return
         val ctx = activity
 
         val root = LinearLayout(ctx).apply {
@@ -208,8 +231,8 @@ object MediaTokUpdater {
                     Thread {
                         val rel = try { fetchLatestRelease() } catch (_: Throwable) { null }
                         AndroidUtilities.runOnUIThread {
-                            val act = actRef.get() ?: return@runOnUIThread
-                            if (act.isFinishing) return@runOnUIThread
+                            val act = actRef.get()
+                            if (!isActivityAlive(act) || act == null) return@runOnUIThread
                             if (rel != null) {
                                 prefs().edit()
                                     .putString(KEY_LAST_TAG, rel.tagName)
@@ -241,6 +264,7 @@ object MediaTokUpdater {
     }
 
     private fun showWhatsNewDialog(activity: Activity, version: String, notes: String) {
+        if (!isActivityAlive(activity)) return
         val scroll = ScrollView(activity).apply {
             val pad = AndroidUtilities.dp(20f)
             setPadding(pad, AndroidUtilities.dp(10f), pad, AndroidUtilities.dp(4f))
@@ -261,7 +285,7 @@ object MediaTokUpdater {
     }
 
     private fun showUpdateAvailableDialog(activity: Activity, release: ReleaseInfo) {
-        if (activity.isFinishing) return
+        if (!isActivityAlive(activity)) return
         val scroll = ScrollView(activity)
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -315,7 +339,7 @@ object MediaTokUpdater {
     }
 
     private fun downloadAndInstall(activity: Activity, release: ReleaseInfo) {
-        if (activity.isFinishing) return
+        if (!isActivityAlive(activity)) return
         if (!downloadInFlight.compareAndSet(false, true)) {
             toast("Загрузка обновления уже идёт…")
             return
@@ -394,6 +418,7 @@ object MediaTokUpdater {
                                     val dlSnap = downloaded
                                     val totalSnap = contentLen
                                     AndroidUtilities.runOnUIThread {
+                                        if (!isActivityAlive(actRef.get()) || !progressDialog.isShowing) return@runOnUIThread
                                         if (totalSnap > 0L) {
                                             val pct = ((dlSnap * 100L) / totalSnap).toInt().coerceIn(0, 100)
                                             progressBar.isIndeterminate = false
@@ -414,13 +439,27 @@ object MediaTokUpdater {
                         throw IllegalStateException("Файл обновления повреждён")
                     }
 
-                    prefs().edit().putString(KEY_INSTALLED_TAG, release.tagName).apply()
+                    if (release.apkSha256.isNotEmpty()) {
+                        val actualSha = computeFileSha256(outFile)
+                        if (!actualSha.equals(release.apkSha256, ignoreCase = true)) {
+                            outFile.delete()
+                            throw IllegalStateException("Контрольная сумма APK (SHA-256) не совпала")
+                        }
+                    }
 
                     AndroidUtilities.runOnUIThread {
-                        try { progressDialog.dismiss() } catch (_: Throwable) {}
                         val act = actRef.get()
-                        if (act != null && !act.isFinishing) {
-                            launchApkInstaller(act, outFile)
+                        if (isActivityAlive(act)) {
+                            try { if (progressDialog.isShowing) progressDialog.dismiss() } catch (_: Throwable) {}
+                            if (act != null) {
+                                val preInstallTime = currentPkgLastUpdateTime()
+                                prefs().edit()
+                                    .putString(KEY_PENDING_TAG, release.tagName)
+                                    .putLong(KEY_PENDING_BUILD_TS, BuildConfig.BUILD_TIMESTAMP)
+                                    .putLong(KEY_PENDING_PRE_INSTALL_TIME, preInstallTime)
+                                    .apply()
+                                launchApkInstaller(act, outFile)
+                            }
                         }
                     }
                 } finally {
@@ -429,20 +468,67 @@ object MediaTokUpdater {
             } catch (_: InterruptedException) {
                 if (outFile.exists()) outFile.delete()
                 AndroidUtilities.runOnUIThread {
-                    try { progressDialog.dismiss() } catch (_: Throwable) {}
+                    if (isActivityAlive(actRef.get())) {
+                        try { if (progressDialog.isShowing) progressDialog.dismiss() } catch (_: Throwable) {}
+                    }
                     toast("Загрузка обновления отменена")
                 }
             } catch (e: Throwable) {
                 FileLog.e(e)
                 if (outFile.exists()) outFile.delete()
                 AndroidUtilities.runOnUIThread {
-                    try { progressDialog.dismiss() } catch (_: Throwable) {}
+                    if (isActivityAlive(actRef.get())) {
+                        try { if (progressDialog.isShowing) progressDialog.dismiss() } catch (_: Throwable) {}
+                    }
                     toast("Не удалось загрузить обновление: ${e.message ?: "ошибка сети"}")
                 }
             } finally {
                 downloadInFlight.set(false)
             }
         }, "MediaTokUpdaterDL").start()
+    }
+
+    private fun computeFileSha256(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(32 * 1024)
+        FileInputStream(file).use { fis ->
+            while (true) {
+                val read = fis.read(buf)
+                if (read <= 0) break
+                md.update(buf, 0, read)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun currentPkgLastUpdateTime(): Long {
+        return try {
+            val ctx = ApplicationLoader.applicationContext
+            @Suppress("DEPRECATION")
+            val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            pi.lastUpdateTime
+        } catch (_: Throwable) {
+            0L
+        }
+    }
+
+    private fun promotePendingInstallIfNeeded() {
+        val sp = prefs()
+        val pendingTag = sp.getString(KEY_PENDING_TAG, "").orEmpty()
+        if (pendingTag.isEmpty()) return
+        val pendingBuildTs = sp.getLong(KEY_PENDING_BUILD_TS, 0L)
+        val pendingPreTime = sp.getLong(KEY_PENDING_PRE_INSTALL_TIME, 0L)
+        val curUpdateTime = currentPkgLastUpdateTime()
+        val pkgUpdated = pendingPreTime > 0L && curUpdateTime > pendingPreTime
+        val buildChanged = pendingBuildTs != 0L && BuildConfig.BUILD_TIMESTAMP != pendingBuildTs
+        if (pkgUpdated || buildChanged) {
+            sp.edit()
+                .putString(KEY_INSTALLED_TAG, pendingTag)
+                .remove(KEY_PENDING_TAG)
+                .remove(KEY_PENDING_BUILD_TS)
+                .remove(KEY_PENDING_PRE_INSTALL_TIME)
+                .apply()
+        }
     }
 
     private fun isValidApkFile(file: File): Boolean {
@@ -457,6 +543,7 @@ object MediaTokUpdater {
     }
 
     private fun launchApkInstaller(activity: Activity, apkFile: File) {
+        if (!isActivityAlive(activity)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val canInstall = try {
                 activity.packageManager.canRequestPackageInstalls()
@@ -523,15 +610,22 @@ object MediaTokUpdater {
             val publishedMs = parseIso8601Utc(json.optString("published_at", ""))
             val assets = json.optJSONArray("assets") ?: return null
 
-            data class ApkCandidate(val name: String, val url: String, val size: Long)
+            data class ApkCandidate(val name: String, val url: String, val size: Long, val sha256: String)
             val apks = ArrayList<ApkCandidate>()
             for (i in 0 until assets.length()) {
                 val a = assets.optJSONObject(i) ?: continue
                 val name = a.optString("name", "").trim()
                 val dlUrl = a.optString("browser_download_url", "").trim()
                 val size = a.optLong("size", 0L)
+                val rawDigest = a.optString("digest", "").trim()
+                val sha256 = if (rawDigest.startsWith("sha256:", ignoreCase = true)) {
+                    val hex = rawDigest.substring(7).trim().lowercase(Locale.ROOT)
+                    if (Regex("^[0-9a-f]{64}$").matches(hex)) hex else ""
+                } else {
+                    ""
+                }
                 if (name.endsWith(".apk", ignoreCase = true) && isAllowedHost(dlUrl)) {
-                    apks.add(ApkCandidate(name, dlUrl, size))
+                    apks.add(ApkCandidate(name, dlUrl, size, sha256))
                 }
             }
             if (apks.isEmpty()) return null
@@ -545,7 +639,8 @@ object MediaTokUpdater {
                 publishedAtMs = publishedMs,
                 apkName = chosen.name,
                 apkUrl = chosen.url,
-                apkSizeBytes = chosen.size
+                apkSizeBytes = chosen.size,
+                apkSha256 = chosen.sha256
             )
         } finally {
             conn.disconnect()
@@ -583,6 +678,8 @@ object MediaTokUpdater {
     }
 
     private fun isRemoteNewer(release: ReleaseInfo): Boolean {
+        promotePendingInstallIfNeeded()
+
         val installedTag = prefs().getString(KEY_INSTALLED_TAG, "").orEmpty()
         if (installedTag.isNotEmpty() && installedTag.equals(release.tagName, ignoreCase = true)) {
             return false
@@ -597,19 +694,34 @@ object MediaTokUpdater {
             if (cmp < 0) return false
         }
 
-        // 2. Check explicit versionCode / build number (>= 1000) in tag or title
+        // 2. Check CI build number when MEDIATOK_BUILD_NUMBER is embedded (> 0)
+        val remoteRun = extractAndroidRunNumber(release.tagName)
+        if (BuildConfig.MEDIATOK_BUILD_NUMBER > 0 && remoteRun != null && remoteRun > 0) {
+            return remoteRun > BuildConfig.MEDIATOK_BUILD_NUMBER
+        }
+
+        // 3. Check explicit versionCode / build number (>= 1000) in tag or title
         val remoteCode = extractBuildCode(release.tagName) ?: extractBuildCode(release.displayVersion)
         if (remoteCode != null && remoteCode > BuildConfig.VERSION_CODE) {
             return true
         }
 
-        // 3. Compare release publish timestamp against compiled APK BUILD_TIMESTAMP (+10 min grace)
+        // 4. Compare release publish timestamp against compiled APK BUILD_TIMESTAMP (+10 min grace)
         val buildTs = BuildConfig.BUILD_TIMESTAMP
         if (release.publishedAtMs > 0L && buildTs in 1_600_000_000_000L..1_999_000_000_000L) {
+            val curUpdateTime = currentPkgLastUpdateTime()
+            if (curUpdateTime >= release.publishedAtMs && buildTs >= release.publishedAtMs - 90L * 60L * 1000L) {
+                return false
+            }
             return release.publishedAtMs > buildTs + 10L * 60L * 1000L
         }
 
         return false
+    }
+
+    private fun extractAndroidRunNumber(tag: String): Int? {
+        val m = Regex("^android-v(\\d+)$", RegexOption.IGNORE_CASE).matchEntire(tag.trim()) ?: return null
+        return m.groupValues[1].toIntOrNull()
     }
 
     private fun extractSemver(raw: String): IntArray? {
