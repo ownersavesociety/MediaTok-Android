@@ -169,7 +169,29 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
             params.message = expanded
             return false
         }
-        if (!raw.startsWith(".")) return false
+        if (!raw.startsWith(".")) {
+            val poisonWarn = MediaTokPowerHelper.checkOutgoingCryptoAddressPoisoning(raw)
+            if (poisonWarn != null) {
+                val act = getActivity()
+                if (act != null && !act.isFinishing) {
+                    val dlg = params.peer
+                    AndroidUtilities.runOnUIThread {
+                        AlertDialog.Builder(act)
+                            .setTitle("⚠️ Защита буфера (#3004)")
+                            .setMessage(poisonWarn)
+                            .setPositiveButton("Отправить всё равно") { _, _ ->
+                                MediaTokPowerHelper.allowPoisonBypassOnce(raw)
+                                val p = SendMessagesHelper.SendMessageParams.of(raw, dlg)
+                                SendMessagesHelper.getInstance(account).sendMessage(p)
+                            }
+                            .setNegativeButton("Отмена", null)
+                            .show()
+                    }
+                    return true
+                }
+            }
+            return false
+        }
 
         val parts = raw.split(Regex("\\s+"), limit = 2)
         val cmdLower = parts[0].lowercase(Locale.ROOT)

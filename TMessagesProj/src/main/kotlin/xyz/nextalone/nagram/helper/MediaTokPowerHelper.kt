@@ -20,11 +20,16 @@ import android.util.TypedValue
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONArray
 import org.json.JSONObject
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.FileLog
+import org.telegram.messenger.MessagesController
 import org.telegram.messenger.SendMessagesHelper
+import org.telegram.tgnet.ConnectionsManager
+import org.telegram.tgnet.TLRPC
+import org.telegram.tgnet.tl.TL_account
 import org.telegram.ui.ActionBar.ActionBar
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.Theme
@@ -35,6 +40,7 @@ import java.math.BigDecimal
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Collections
 import java.util.Locale
 
 object MediaTokPowerHelper {
@@ -43,6 +49,26 @@ object MediaTokPowerHelper {
     private const val KEY_LIQUID_BAR = "mt_ios27_liquid_bar_v2"
     private const val KEY_OTC_BLACKLIST = "mt_otc_blacklist_v1"
     private const val KEY_TEXT_SNIPPETS = "mt_text_snippets_v1"
+    private const val KEY_STREAM_MODE = "mt_stream_mode_v1"
+    private const val KEY_USERNAME_HISTORY = "mt_username_history_v1"
+    private const val KEY_LAST_CRYPTO = "mt_last_trusted_crypto_v1"
+    private val guardBypassTexts = Collections.synchronizedSet(HashSet<String>())
+
+    @JvmStatic
+    fun isStreamModeEnabled(): Boolean = prefs().getBoolean(KEY_STREAM_MODE, false)
+
+    @JvmStatic
+    fun toggleStreamMode(): Boolean {
+        val next = !isStreamModeEnabled()
+        prefs().edit().putBoolean(KEY_STREAM_MODE, next).apply()
+        return next
+    }
+
+    @JvmStatic
+    fun maskSensitiveValue(value: String): String {
+        val t = value.trim()
+        return if (t.length <= 4) "••••" else "${t.take(2)}••••${t.takeLast(2)}"
+    }
 
     private fun prefs(): SharedPreferences =
         ApplicationLoader.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -211,6 +237,24 @@ object MediaTokPowerHelper {
                 AndroidUtilities.runOnUIThread { showDiagnosticsDialog(activity, account, dialogId) }
                 true
             }
+            ".history" -> {
+                AndroidUtilities.runOnUIThread { showUsernameHistoryDialog(activity, account, dialogId) }
+                true
+            }
+            ".guard" -> {
+                val target = arg.ifBlank { readClipboard() }
+                AndroidUtilities.runOnUIThread { showCryptoGuardDialog(activity, target) }
+                true
+            }
+            ".stream" -> {
+                val next = toggleStreamMode()
+                toast(if (next) "Stream Mode ВКЛ: ID, балансы и адреса скрыты (#3015)" else "Stream Mode ВЫКЛ")
+                true
+            }
+            ".sessions" -> {
+                showSessionsAuditDialog(activity, account)
+                true
+            }
             else -> false
         }
     }
@@ -359,12 +403,15 @@ object MediaTokPowerHelper {
 
     private fun showDiagnosticsDialog(activity: Activity?, account: Int, dialogId: Long) {
         if (activity == null || activity.isFinishing) return
+        val streamOn = isStreamModeEnabled()
+        val idText = if (streamOn) maskSensitiveValue(dialogId.toString()) else dialogId.toString()
         val report = """
             MediaTok Android Diagnostic (.diag)
             Модель: ${Build.MANUFACTURER} ${Build.MODEL}
             Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})
             Аккаунт: #$account
-            Активный чат ID: $dialogId
+            Stream Mode (.stream): ${if (streamOn) "ВКЛ" else "ВЫКЛ"}
+            Активный чат ID: $idText
             iOS 27 Glass Bar: ${if (isLiquidGlassBarEnabled()) "ВКЛ" else "ВЫКЛ"}
         """.trimIndent()
         AlertDialog.Builder(activity)
@@ -379,6 +426,171 @@ object MediaTokPowerHelper {
             }
             .setNegativeButton("Закрыть", null)
             .show()
+    }
+
+    @JvmStatic
+    fun recordAndInspectUsernameChange(peerId: Long, username: String?): String? {
+        val clean = username.orEmpty().trim().trimStart('@')
+        val mapStr = prefs().getString(KEY_USERNAME_HISTORY, "{}") ?: "{}"
+        val root = try { JSONObject(mapStr) } catch (_: Throwable) { JSONObject() }
+        val key = peerId.toString()
+        val arr = root.optJSONArray(key) ?: JSONArray()
+        if (clean.isNotEmpty()) {
+            val last = if (arr.length() > 0) arr.optString(arr.length() - 1) else ""
+            if (!last.equals(clean, ignoreCase = true)) {
+                arr.put(clean)
+                while (arr.length() > 12) {
+                    arr.remove(0)
+                }
+                root.put(key, arr)
+                prefs().edit().putString(KEY_USERNAME_HISTORY, root.toString()).apply()
+            }
+        }
+        if (arr.length() < 2) return null
+        val prev = arr.optString(arr.length() - 2)
+        val cur = arr.optString(arr.length() - 1)
+        return "⚠️ Зафиксирована смена @username (#3002): ранее @$prev → сейчас @$cur (записей: ${arr.length()})"
+    }
+
+    private fun showUsernameHistoryDialog(activity: Activity?, account: Int, dialogId: Long) {
+        if (activity == null || activity.isFinishing) return
+        val user = MessagesController.getInstance(account).getUser(dialogId)
+        val chat = if (user == null && dialogId < 0) MessagesController.getInstance(account).getChat(-dialogId) else null
+        val curUsername = user?.username ?: chat?.username
+        val warn = recordAndInspectUsernameChange(dialogId, curUsername)
+        val root = try { JSONObject(prefs().getString(KEY_USERNAME_HISTORY, "{}") ?: "{}") } catch (_: Throwable) { JSONObject() }
+        val arr = root.optJSONArray(dialogId.toString())
+        val sb = StringBuilder()
+        if (warn != null) sb.append(warn).append("\n\n")
+        if (arr != null && arr.length() > 0) {
+            val chain = (0 until arr.length()).joinToString(" → ") { "@${arr.optString(it)}" }
+            sb.append("Цепочка @username:\n").append(chain)
+        } else {
+            sb.append("Для этого чата пока нет сохранённых @username.")
+        }
+        sb.append("\n\nВсего отслеживается профилей: ").append(root.length())
+        AlertDialog.Builder(activity)
+            .setTitle("Аудит @username (#3002)")
+            .setMessage(sb.toString().trim())
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    @JvmStatic
+    fun extractCryptoAddresses(text: String): List<Pair<String, String>> {
+        val patterns = listOf(
+            "TON" to Regex("\\b[EU]Q[A-Za-z0-9_-]{46}\\b"),
+            "EVM" to Regex("\\b0x[0-9a-fA-F]{40}\\b"),
+            "TRON" to Regex("\\bT[1-9A-HJ-NP-Za-km-z]{33}\\b")
+        )
+        val found = ArrayList<Pair<String, String>>()
+        val seen = HashSet<String>()
+        for ((net, rx) in patterns) {
+            rx.findAll(text).forEach { m ->
+                val a = m.value
+                if (seen.add(a)) found.add(net to a)
+            }
+        }
+        return found
+    }
+
+    @JvmStatic
+    fun allowPoisonBypassOnce(text: String) {
+        guardBypassTexts.add(text)
+    }
+
+    @JvmStatic
+    fun checkOutgoingCryptoAddressPoisoning(text: String): String? {
+        if (guardBypassTexts.remove(text)) return null
+        val outgoing = extractCryptoAddresses(text)
+        if (outgoing.isEmpty()) return null
+        val refs = ArrayList<String>()
+        prefs().getString(KEY_LAST_CRYPTO, null)?.takeIf { it.isNotEmpty() }?.let { refs.add(it) }
+        extractCryptoAddresses(readClipboard()).forEach { refs.add(it.second) }
+        for ((net, a) in outgoing) {
+            if (a.length < 16) continue
+            val p = a.take(4)
+            val s = a.takeLast(4)
+            for (r in refs) {
+                if (r.length >= 16 && r != a && r.take(4) == p && r.takeLast(4) == s) {
+                    return "Обнаружен двойник-адрес ($net Address Poisoning)!\n\nОтправляемый: $a\nЭталонный: $r\n\nСовпадают начало ($p) и конец ($s), но середина отличается."
+                }
+            }
+        }
+        prefs().edit().putString(KEY_LAST_CRYPTO, outgoing.first().second).apply()
+        return null
+    }
+
+    private fun showCryptoGuardDialog(activity: Activity?, source: String) {
+        if (activity == null || activity.isFinishing) return
+        val addrs = extractCryptoAddresses(source)
+        val lastTrusted = prefs().getString(KEY_LAST_CRYPTO, "").orEmpty()
+        val msg = if (addrs.isEmpty()) {
+            "Крипто-адреса (TON / EVM 0x / TRON) не найдены в буфере или аргументе.\n\nЭталон: ${if (lastTrusted.isEmpty()) "—" else "${lastTrusted.take(6)}…${lastTrusted.takeLast(6)}"}"
+        } else {
+            addrs.joinToString("\n\n") { (net, addr) ->
+                val status = if (lastTrusted.isNotEmpty() && lastTrusted != addr && addr.take(4) == lastTrusted.take(4) && addr.takeLast(4) == lastTrusted.takeLast(4)) {
+                    "🚨 ОПАСНО: похож на прошлый адрес (${lastTrusted.take(6)}…${lastTrusted.takeLast(6)}), но середина ПОДМЕНЕНА!"
+                } else {
+                    prefs().edit().putString(KEY_LAST_CRYPTO, addr).apply()
+                    "✅ Запомнен как эталон для защиты от подмены"
+                }
+                "Сеть: $net\nОтпечаток: ${addr.take(6)} … ${addr.takeLast(6)}\n$status\nАдрес: $addr"
+            }
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Crypto Guard (#3004)")
+            .setMessage(msg)
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showSessionsAuditDialog(activity: Activity?, account: Int) {
+        if (activity == null || activity.isFinishing) return
+        toast("Загружаем активные сессии Telegram…")
+        val req = TL_account.getAuthorizations()
+        ConnectionsManager.getInstance(account).sendRequest(req) { response, error ->
+            AndroidUtilities.runOnUIThread {
+                if (activity.isFinishing) return@runOnUIThread
+                if (error != null || response !is TL_account.authorizations) {
+                    toast("Ошибка загрузки сессий: ${error?.text ?: "unknown"}")
+                    return@runOnUIThread
+                }
+                val nowSec = ConnectionsManager.getInstance(account).currentTime
+                var curAgeSec = 0
+                var foreignCount = 0
+                var webDesktopCount = 0
+                val lines = ArrayList<String>()
+                for (auth in response.authorizations) {
+                    val isCurrent = (auth.flags and 1) != 0 || auth.current
+                    if (isCurrent) {
+                        curAgeSec = if (auth.date_created > 0) kotlin.math.max(0, nowSec - auth.date_created) else 0
+                    } else {
+                        foreignCount++
+                        val sig = "${auth.platform} ${auth.app_name} ${auth.device_model}".lowercase(Locale.ROOT)
+                        val isWd = sig.contains("web") || sig.contains("desktop") || sig.contains("windows") || sig.contains("macos") || sig.contains("linux")
+                        if (isWd) webDesktopCount++
+                        lines.add("• ${auth.device_model} · ${auth.app_name} ${auth.app_version}${if (isWd) " [WEB/PC]" else ""}")
+                    }
+                }
+                val readiness = if (curAgeSec >= 86400) {
+                    "✅ Сессия старше 24ч (${curAgeSec / 3600} ч) — сброс других устройств разблокирован."
+                } else {
+                    val rem = kotlin.math.max(0, 86400 - curAgeSec)
+                    "⏳ Сессии <24ч — до права сброса осталось ~${rem / 3600} ч ${(rem % 3600) / 60} мин."
+                }
+                val body = buildString {
+                    append(readiness).append("\n")
+                    append("Сторонних сессий: ").append(foreignCount).append(" (Web/Desktop: ").append(webDesktopCount).append(")\n\n")
+                    if (lines.isEmpty()) append("Других активных сессий нет.") else append(lines.take(15).joinToString("\n"))
+                }
+                AlertDialog.Builder(activity)
+                    .setTitle("Аудит сессий и 24ч защита (#3195)")
+                    .setMessage(body)
+                    .setNegativeButton("Закрыть", null)
+                    .show()
+            }
+        }
     }
 
     // MARK: - Tonkeeper + xRocket Transfer by Address with Comment/Memo

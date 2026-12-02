@@ -17806,10 +17806,18 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         final TextView titleView2 = new TextView(context);
         titleView2.setGravity(Gravity.CENTER);
+        CharSequence descBase;
         if (userFull.id == UserConfig.getInstance(currentAccount).getClientUserId()) {
-            titleView2.setText(AndroidUtilities.replaceTags(LocaleController.getString(R.string.StarRatingSelfDescription)));
+            descBase = AndroidUtilities.replaceTags(LocaleController.getString(R.string.StarRatingSelfDescription));
         } else {
-            titleView2.setText(AndroidUtilities.replaceTags(LocaleController.formatString(R.string.StarRatingDescription, DialogObject.getName(getDialogId()))));
+            descBase = AndroidUtilities.replaceTags(LocaleController.formatString(R.string.StarRatingDescription, DialogObject.getName(getDialogId())));
+        }
+        if (userFull.stars_rating != null && userFull.stars_rating.stars >= 0 && userFull.stars_rating.next_level_stars > userFull.stars_rating.stars) {
+            long remStars = Math.max(0L, userFull.stars_rating.next_level_stars - userFull.stars_rating.stars);
+            String remStr = String.format(java.util.Locale.US, "%,d", remStars).replace(',', ' ');
+            titleView2.setText(TextUtils.concat(descBase, "\nДо уровня " + (userFull.stars_rating.level + 1) + ": ещё " + remStr + " ★"));
+        } else {
+            titleView2.setText(descBase);
         }
         titleView2.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         titleView2.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
