@@ -184,13 +184,13 @@ object MediaTokPhishingInspector {
         }
 
         val markup = owner?.reply_markup
-        if (markup?.rows != null) {
+        if (markup is TLRPC.TL_replyInlineMarkup) {
             for (row in markup.rows) {
                 if (row?.buttons == null) continue
                 for (btn in row.buttons) {
                     val btnUrl = btn?.getUrl()
                     if (!btnUrl.isNullOrBlank()) {
-                        appendLink(btnUrl, btn.getText(), "Кнопка")
+                        appendLink(btnUrl, btn.text, "Кнопка")
                     }
                 }
             }
