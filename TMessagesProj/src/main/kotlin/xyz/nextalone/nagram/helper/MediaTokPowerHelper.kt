@@ -41,6 +41,8 @@ object MediaTokPowerHelper {
 
     private const val PREFS_NAME = "mediatok_prefs"
     private const val KEY_LIQUID_BAR = "mt_ios27_liquid_bar_v2"
+    private const val KEY_OTC_BLACKLIST = "mt_otc_blacklist_v1"
+    private const val KEY_TEXT_SNIPPETS = "mt_text_snippets_v1"
 
     private fun prefs(): SharedPreferences =
         ApplicationLoader.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -193,8 +195,190 @@ object MediaTokPowerHelper {
                 openUrl(activity, "https://t.me/tribute")
                 true
             }
+            ".diff" -> {
+                AndroidUtilities.runOnUIThread { showTextDiffDialog(activity, arg) }
+                true
+            }
+            ".blacklist", ".bl" -> {
+                AndroidUtilities.runOnUIThread { handleBlacklistCommand(activity, dialogId, arg) }
+                true
+            }
+            ".snippets" -> {
+                AndroidUtilities.runOnUIThread { handleSnippetsCommand(activity, arg) }
+                true
+            }
+            ".diag" -> {
+                AndroidUtilities.runOnUIThread { showDiagnosticsDialog(activity, account, dialogId) }
+                true
+            }
             else -> false
         }
+    }
+
+    @JvmStatic
+    fun resolveSnippetExpansion(raw: String): String? {
+        val key = raw.trim()
+        if (key.isEmpty() || key.startsWith(".")) return null
+        val jsonStr = prefs().getString(KEY_TEXT_SNIPPETS, null) ?: return null
+        return try {
+            val obj = JSONObject(jsonStr)
+            if (obj.has(key)) obj.optString(key).takeIf { it.isNotBlank() && it != key } else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun showTextDiffDialog(activity: Activity?, arg: String) {
+        if (activity == null || activity.isFinishing) return
+        val parts = arg.split("||")
+        if (parts.size < 2) {
+            toast("Формат: .diff старый текст || новый текст")
+            return
+        }
+        val left = parts[0].trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val right = parts[1].trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val lSet = left.toHashSet()
+        val rSet = right.toHashSet()
+        val removed = left.filter { !rSet.contains(it) }.map { "[-$it]" }
+        val added = right.filter { !lSet.contains(it) }.map { "[+$it]" }
+        val msg = if (removed.isEmpty() && added.isEmpty() && left == right) {
+            "✅ Тексты полностью идентичны."
+        } else {
+            "− Удалено (${removed.size}): ${removed.joinToString(" ").ifEmpty { "—" }}\n\n+ Добавлено (${added.size}): ${added.joinToString(" ").ifEmpty { "—" }}"
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Сравнение текстов (.diff)")
+            .setMessage(msg)
+            .setPositiveButton("Копировать") { _, _ ->
+                try {
+                    val cm = ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("MediaTok Diff", msg))
+                    toast("Diff скопирован")
+                } catch (_: Throwable) {}
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun handleBlacklistCommand(activity: Activity?, dialogId: Long, arg: String) {
+        val jsonStr = prefs().getString(KEY_OTC_BLACKLIST, "{}") ?: "{}"
+        val obj = try { JSONObject(jsonStr) } catch (_: Throwable) { JSONObject() }
+        val trimmed = arg.trim()
+        val low = trimmed.lowercase(Locale.ROOT)
+        if (low.startsWith("add ")) {
+            val body = trimmed.drop(4).trim()
+            val sp = body.indexOf(' ')
+            val idStr = (if (sp < 0) body else body.substring(0, sp)).trim()
+            val reason = (if (sp < 0) "OTC скам" else body.substring(sp + 1).trim()).ifEmpty { "OTC скам" }
+            if (idStr.toLongOrNull() != null) {
+                obj.put(idStr, reason)
+                prefs().edit().putString(KEY_OTC_BLACKLIST, obj.toString()).apply()
+                toast("ID $idStr добавлен в чёрный список OTC")
+                return
+            }
+        } else if (low.startsWith("remove ") || low.startsWith("del ")) {
+            val sp = trimmed.indexOf(' ')
+            val idStr = if (sp >= 0) trimmed.substring(sp + 1).trim() else ""
+            if (obj.has(idStr)) {
+                obj.remove(idStr)
+                prefs().edit().putString(KEY_OTC_BLACKLIST, obj.toString()).apply()
+                toast("ID $idStr удалён из чёрного списка")
+                return
+            }
+        } else if (low == "clear") {
+            prefs().edit().putString(KEY_OTC_BLACKLIST, "{}").apply()
+            toast("Чёрный список OTC очищен")
+            return
+        }
+        if (activity == null || activity.isFinishing) return
+        val sb = StringBuilder()
+        val curStr = dialogId.toString()
+        if (obj.has(curStr)) {
+            sb.append("🚨 ТЕКУЩИЙ ЧАТ (ID ").append(curStr).append(") В ЧЁРНОМ СПИСКЕ:\n")
+                .append(obj.optString(curStr)).append("\n\n")
+        } else {
+            sb.append("Текущий чат ID ").append(curStr).append(": не в ЧС.\n\n")
+        }
+        sb.append("Всего в ЧС: ").append(obj.length()).append('\n')
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            sb.append("• ID ").append(k).append(" — ").append(obj.optString(k)).append('\n')
+        }
+        sb.append("\nКоманды:\n.bl add <user_id> <причина>\n.bl remove <user_id>\n.bl clear")
+        AlertDialog.Builder(activity)
+            .setTitle("Чёрный список OTC (.blacklist)")
+            .setMessage(sb.toString().trim())
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun handleSnippetsCommand(activity: Activity?, arg: String) {
+        val jsonStr = prefs().getString(KEY_TEXT_SNIPPETS, "{}") ?: "{}"
+        val obj = try { JSONObject(jsonStr) } catch (_: Throwable) { JSONObject() }
+        val trimmed = arg.trim()
+        val low = trimmed.lowercase(Locale.ROOT)
+        if (low.startsWith("add ")) {
+            val body = trimmed.drop(4).trim()
+            val arrow = body.indexOf("=>")
+            if (arrow > 0) {
+                val trig = body.substring(0, arrow).trim()
+                val valText = body.substring(arrow + 2).trim()
+                if (trig.isNotEmpty() && valText.isNotEmpty()) {
+                    obj.put(trig, valText)
+                    prefs().edit().putString(KEY_TEXT_SNIPPETS, obj.toString()).apply()
+                    toast("Сниппет «$trig» сохранён")
+                    return
+                }
+            }
+        } else if (low.startsWith("remove ") || low.startsWith("del ")) {
+            val sp = trimmed.indexOf(' ')
+            val trig = if (sp >= 0) trimmed.substring(sp + 1).trim() else ""
+            if (obj.has(trig)) {
+                obj.remove(trig)
+                prefs().edit().putString(KEY_TEXT_SNIPPETS, obj.toString()).apply()
+                toast("Сниппет «$trig» удалён")
+                return
+            }
+        }
+        if (activity == null || activity.isFinishing) return
+        val sb = StringBuilder()
+        sb.append("Сохранённые сниппеты (").append(obj.length()).append("):\n")
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            sb.append("• ").append(k).append(" → ").append(obj.optString(k).take(55)).append('\n')
+        }
+        sb.append("\nКоманды:\n.snippets add /card => 2200 ...\n.snippets remove /card\n\nПри отправке одного триггера он сразу раскрывается в текст!")
+        AlertDialog.Builder(activity)
+            .setTitle("Быстрые сниппеты (.snippets)")
+            .setMessage(sb.toString().trim())
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showDiagnosticsDialog(activity: Activity?, account: Int, dialogId: Long) {
+        if (activity == null || activity.isFinishing) return
+        val report = """
+            MediaTok Android Diagnostic (.diag)
+            Модель: ${Build.MANUFACTURER} ${Build.MODEL}
+            Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})
+            Аккаунт: #$account
+            Активный чат ID: $dialogId
+            iOS 27 Glass Bar: ${if (isLiquidGlassBarEnabled()) "ВКЛ" else "ВЫКЛ"}
+        """.trimIndent()
+        AlertDialog.Builder(activity)
+            .setTitle("Диагностика MediaTok (.diag)")
+            .setMessage(report)
+            .setPositiveButton("Копировать") { _, _ ->
+                try {
+                    val cm = ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("MediaTok Diag", report))
+                    toast("Диагностика скопирована")
+                } catch (_: Throwable) {}
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     // MARK: - Tonkeeper + xRocket Transfer by Address with Comment/Memo

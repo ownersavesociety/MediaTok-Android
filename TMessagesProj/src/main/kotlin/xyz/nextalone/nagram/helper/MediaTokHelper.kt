@@ -164,6 +164,11 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
         }
 
         val raw = params.message?.trim() ?: return false
+        val expanded = MediaTokPowerHelper.resolveSnippetExpansion(raw)
+        if (expanded != null) {
+            params.message = expanded
+            return false
+        }
         if (!raw.startsWith(".")) return false
 
         val parts = raw.split(Regex("\\s+"), limit = 2)

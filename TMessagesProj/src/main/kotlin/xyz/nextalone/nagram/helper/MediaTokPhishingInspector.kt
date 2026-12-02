@@ -222,6 +222,76 @@ object MediaTokPhishingInspector {
         return result
     }
 
+    @JvmStatic
+    fun stripTrackingParameters(rawUrl: String): Pair<String, Int> {
+        val trackers = setOf(
+            "fbclid", "yclid", "gclid", "dclid", "msclkid", "ttclid", "twclid",
+            "mc_cid", "mc_eid", "igshid", "igsh", "si", "_openstat",
+            "ref_src", "ref", "share_id", "tt_from", "from_sp", "spm", "feature"
+        )
+        return try {
+            val uri = URI(rawUrl)
+            val query = uri.rawQuery ?: return Pair(rawUrl, 0)
+            val kept = ArrayList<String>()
+            var removed = 0
+            for (part in query.split('&')) {
+                if (part.isEmpty()) continue
+                val eq = part.indexOf('=')
+                val name = (if (eq >= 0) part.substring(0, eq) else part).lowercase(Locale.ROOT)
+                if (name.startsWith("utm_") || trackers.contains(name)) {
+                    removed++
+                } else {
+                    kept.add(part)
+                }
+            }
+            if (removed == 0) return Pair(rawUrl, 0)
+            val newQuery = if (kept.isEmpty()) null else kept.joinToString("&")
+            val rebuilt = URI(uri.scheme, uri.rawUserInfo, uri.host, uri.port, uri.rawPath, newQuery, uri.rawFragment).toString()
+            Pair(rebuilt, removed)
+        } catch (_: Throwable) {
+            Pair(rawUrl, 0)
+        }
+    }
+
+    @JvmStatic
+    fun inspectTextAnomalies(text: String): List<Pair<Int, String>> {
+        val out = ArrayList<Pair<Int, String>>()
+        var bidiCount = 0
+        var zwCount = 0
+        for (ch in text) {
+            val code = ch.code
+            if (code in 0x202A..0x202E || code in 0x2066..0x2069) {
+                bidiCount++
+            } else if (code == 0x200B || code == 0x200C || code == 0x200D || code == 0x2060 || code == 0xFEFF) {
+                zwCount++
+            }
+        }
+        if (bidiCount > 0) {
+            out.add(Pair(85, "Скрытое Bidi/RLO-переворачивание текста ($bidiCount симв.) — маскировка .exe/.apk под фото/PDF"))
+        }
+        if (zwCount >= 3) {
+            out.add(Pair(25, "В тексте скрыты невидимые zero-width символы ($zwCount шт.) — возможная водяная метка утечки"))
+        }
+        val low = text.lowercase(Locale.ROOT)
+        val dangerExts = listOf(".exe", ".apk", ".scr", ".bat", ".cmd", ".vbs", ".lnk", ".msi", ".ps1", ".hta")
+        val decoyExts = listOf(".pdf", ".jpg", ".jpeg", ".png", ".docx", ".xlsx", ".mp4", ".mov", ".txt", ".zip", ".rar")
+        outer@ for (d in decoyExts) {
+            for (x in dangerExts) {
+                if (low.contains(d + x)) {
+                    out.add(Pair(90, "Опасное двойное расширение файла ($d$x) — маскировка исполняемого файла"))
+                    break@outer
+                }
+            }
+        }
+        return out
+    }
+
+    @JvmStatic
+    fun extractTonAddress(text: String): String? {
+        val match = Regex("""(?:^|[\s,;()\[\]<>"'])((?:EQ|UQ)[A-Za-z0-9_-]{46})(?:$|[\s,;()\[\]<>"'])""").find(text)
+        return match?.groupValues?.getOrNull(1)
+    }
+
     private fun extractHost(rawUrl: String): String {
         val trimmed = rawUrl.trim()
         try {
@@ -456,6 +526,12 @@ object MediaTokPhishingInspector {
                 baseReasons.add(reason)
             }
         }
+        for ((pts, reason) in inspectTextAnomalies(rawText + " " + primary.url)) {
+            if (!baseReasons.contains(reason)) {
+                baseScore = (baseScore + pts).coerceAtMost(100)
+                baseReasons.add(reason)
+            }
+        }
         for (extra in links.drop(1).take(4)) {
             val er = inspectSingleLinkLocal(extra)
             baseScore = maxOf(baseScore, er.score)
@@ -466,6 +542,7 @@ object MediaTokPhishingInspector {
 
         val finalUrlRef = AtomicReference(primary.url)
         val reportRef = AtomicReference("")
+        val detectedTon = extractTonAddress(rawText + " " + primary.url)
 
         fun buildReportText(
             score: Int,
@@ -475,6 +552,7 @@ object MediaTokPhishingInspector {
             cfStatus: String,
             cfBlocked: Boolean,
             rdapStatus: String,
+            tonStatus: String?,
             reasons: List<String>
         ): String {
             val verdict = when {
@@ -489,6 +567,7 @@ object MediaTokPhishingInspector {
                 finalUrl.startsWith("http://", true) -> "HTTP (без шифрования)"
                 else -> "Спец-схема"
             }
+            val cleanRes = stripTrackingParameters(finalUrl)
             val sb = StringBuilder()
             sb.append(verdict).append("\n\n")
             sb.append("Домен: ").append(host.ifEmpty { "—" }).append('\n')
@@ -496,12 +575,20 @@ object MediaTokPhishingInspector {
             if (finalUrl != primary.url) {
                 sb.append("Конечный адрес (").append(hops).append(" перех.): ").append(finalUrl).append('\n')
             }
+            if (cleanRes.second > 0) {
+                sb.append("Трекеры (-").append(cleanRes.second).append(" UTM/ref): при копировании будут очищены\n")
+            }
             if (links.size > 1) {
                 sb.append("Ещё ссылок в сообщении: ").append(links.size - 1).append(" (проверены локально)\n")
             }
             sb.append("\nCloudflare Security (1.1.1.2): ").append(cfStatus).append('\n')
             sb.append("Возраст домена (RDAP): ").append(rdapStatus).append('\n')
-            sb.append("Шифрование: ").append(httpsLabel).append("\n\n")
+            sb.append("Шифрование: ").append(httpsLabel).append('\n')
+            if (detectedTon != null) {
+                sb.append("TON (").append(detectedTon.take(6)).append("…").append(detectedTon.takeLast(4)).append("): ")
+                    .append(tonStatus ?: "Проверка TON…").append('\n')
+            }
+            sb.append('\n')
             if (reasons.isEmpty()) {
                 sb.append(
                     if (isChecking) "Локальных угроз не найдено. Проверяем DNS и возраст домена…"
@@ -518,12 +605,13 @@ object MediaTokPhishingInspector {
 
         val initialText = buildReportText(
             score = baseScore,
-            isChecking = !localPrimary.isIpLogger,
+            isChecking = !localPrimary.isIpLogger || detectedTon != null,
             finalUrl = primary.url,
             hops = 0,
             cfStatus = if (localPrimary.isIpLogger) "Пропущено (IP-логгер)" else "Проверка…",
             cfBlocked = false,
             rdapStatus = if (localPrimary.isIpLogger) "Пропущено (IP-логгер)" else "Проверка…",
+            tonStatus = if (detectedTon != null) "Проверка TON…" else null,
             reasons = baseReasons
         )
         reportRef.set(initialText)
@@ -534,14 +622,16 @@ object MediaTokPhishingInspector {
         builder.setPositiveButton("Копировать отчёт") { _, _ ->
             copyToClipboard(activity, reportRef.get(), "Отчёт проверки скопирован")
         }
-        builder.setNeutralButton("Копировать ссылку") { _, _ ->
-            copyToClipboard(activity, finalUrlRef.get(), "Конечная ссылка скопирована")
+        builder.setNeutralButton("Чистая ссылка") { _, _ ->
+            val cleanRes = stripTrackingParameters(finalUrlRef.get())
+            val msgToast = if (cleanRes.second > 0) "Чистая ссылка скопирована (-${cleanRes.second} трекеров)" else "Конечная ссылка скопирована"
+            copyToClipboard(activity, cleanRes.first, msgToast)
         }
         builder.setNegativeButton("Закрыть", null)
         val dialog = builder.create()
         dialog.show()
 
-        if (localPrimary.isIpLogger) return
+        if (localPrimary.isIpLogger && detectedTon == null) return
 
         val activityRef = WeakReference(activity)
         val dialogRef = WeakReference(dialog)
@@ -552,52 +642,54 @@ object MediaTokPhishingInspector {
                 var curUrl = primary.url
                 var hops = 0
                 var blockedReason: String? = null
-                for (i in 0 until 5) {
-                    val lower = curUrl.lowercase(Locale.ROOT)
-                    if (!lower.startsWith("http://") && !lower.startsWith("https://")) break
-                    val host = extractHost(curUrl)
-                    if (host.isEmpty()) break
-                    if (detectIpLogger(host) != null) {
-                        blockedReason = "Редирект ведёт на IP-логгер ($host) — переход остановлен"
-                        break
-                    }
-                    if (isPrivateOrLocalHost(host)) {
-                        blockedReason = "Редирект ведёт на локальный/приватный хост ($host)"
-                        break
-                    }
-                    fun probeOnce(method: String): Pair<String?, Int> {
-                        var conn: HttpURLConnection? = null
-                        return try {
-                            conn = (URL(curUrl).openConnection() as HttpURLConnection).apply {
-                                requestMethod = method
-                                instanceFollowRedirects = false
-                                connectTimeout = 4000
-                                readTimeout = 4000
-                                setRequestProperty("User-Agent", "MediaTok-LinkGuard/1.0")
-                                if (method == "GET") {
-                                    setRequestProperty("Range", "bytes=0-0")
-                                }
-                            }
-                            val code = conn.responseCode
-                            val loc = if (code in 300..399) conn.getHeaderField("Location") else null
-                            val resolved = if (!loc.isNullOrBlank()) URL(URL(curUrl), loc).toString() else null
-                            Pair(resolved, code)
-                        } catch (_: Throwable) {
-                            Pair(null, 0)
-                        } finally {
-                            conn?.disconnect()
+                if (!localPrimary.isIpLogger) {
+                    for (i in 0 until 5) {
+                        val lower = curUrl.lowercase(Locale.ROOT)
+                        if (!lower.startsWith("http://") && !lower.startsWith("https://")) break
+                        val host = extractHost(curUrl)
+                        if (host.isEmpty()) break
+                        if (detectIpLogger(host) != null) {
+                            blockedReason = "Редирект ведёт на IP-логгер ($host) — переход остановлен"
+                            break
                         }
-                    }
-                    var (nextLoc, statusCode) = probeOnce("HEAD")
-                    if (nextLoc.isNullOrBlank() && (statusCode == 405 || statusCode == 501)) {
-                        val fallback = probeOnce("GET")
-                        nextLoc = fallback.first
-                    }
-                    if (!nextLoc.isNullOrBlank() && nextLoc != curUrl) {
-                        curUrl = nextLoc
-                        hops++
-                    } else {
-                        break
+                        if (isPrivateOrLocalHost(host)) {
+                            blockedReason = "Редирект ведёт на локальный/приватный хост ($host)"
+                            break
+                        }
+                        fun probeOnce(method: String): Pair<String?, Int> {
+                            var conn: HttpURLConnection? = null
+                            return try {
+                                conn = (URL(curUrl).openConnection() as HttpURLConnection).apply {
+                                    requestMethod = method
+                                    instanceFollowRedirects = false
+                                    connectTimeout = 4000
+                                    readTimeout = 4000
+                                    setRequestProperty("User-Agent", "MediaTok-LinkGuard/1.0")
+                                    if (method == "GET") {
+                                        setRequestProperty("Range", "bytes=0-0")
+                                    }
+                                }
+                                val code = conn.responseCode
+                                val loc = if (code in 300..399) conn.getHeaderField("Location") else null
+                                val resolved = if (!loc.isNullOrBlank()) URL(URL(curUrl), loc).toString() else null
+                                Pair(resolved, code)
+                            } catch (_: Throwable) {
+                                Pair(null, 0)
+                            } finally {
+                                conn?.disconnect()
+                            }
+                        }
+                        var (nextLoc, statusCode) = probeOnce("HEAD")
+                        if (nextLoc.isNullOrBlank() && (statusCode == 405 || statusCode == 501)) {
+                            val fallback = probeOnce("GET")
+                            nextLoc = fallback.first
+                        }
+                        if (!nextLoc.isNullOrBlank() && nextLoc != curUrl) {
+                            curUrl = nextLoc
+                            hops++
+                        } else {
+                            break
+                        }
                     }
                 }
 
@@ -631,124 +723,170 @@ object MediaTokPhishingInspector {
                     if (!mergedReasons.contains(blockedReason)) mergedReasons.add(0, blockedReason)
                 }
 
-                val cfStatusRef = AtomicReference("Недоступно")
+                val cfStatusRef = AtomicReference(if (localPrimary.isIpLogger) "Пропущено (IP-логгер)" else "Недоступно")
                 val cfBlockedRef = AtomicBoolean(false)
-                val rdapStatusRef = AtomicReference("Неизвестно")
+                val rdapStatusRef = AtomicReference(if (localPrimary.isIpLogger) "Пропущено (IP-логгер)" else "Неизвестно")
                 val rdapPtsRef = AtomicInteger(0)
                 val rdapReasonRef = AtomicReference<String?>(null)
+                val tonStatusRef = AtomicReference(if (detectedTon != null) "Не удалось загрузить" else null)
+                val tonScamRef = AtomicBoolean(false)
 
                 val finalLower = finalTarget.lowercase(Locale.ROOT)
                 val isFinalHttp = finalLower.startsWith("http://") || finalLower.startsWith("https://")
-                if (blockedReason == null && isFinalHttp && finalHost.isNotEmpty() && finalHost.contains('.') && !isIpHost(finalHost)) {
-                    val latch = CountDownLatch(2)
+                val doDomainChecks = !localPrimary.isIpLogger && blockedReason == null && isFinalHttp && finalHost.isNotEmpty() && finalHost.contains('.') && !isIpHost(finalHost)
+                val latchCount = (if (doDomainChecks) 2 else 0) + (if (detectedTon != null) 1 else 0)
 
-                    // 2a. Cloudflare Security 1.1.1.2 DoH
-                    Thread {
-                        var conn: HttpURLConnection? = null
-                        try {
-                            val q = URLEncoder.encode(finalHost, "UTF-8")
-                            conn = (URL("https://security.cloudflare-dns.com/dns-query?name=$q&type=A").openConnection() as HttpURLConnection).apply {
-                                connectTimeout = 5000
-                                readTimeout = 5000
-                                setRequestProperty("Accept", "application/dns-json")
-                            }
-                            if (conn.responseCode == 200) {
-                                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                                val json = JSONObject(body)
-                                val answers = json.optJSONArray("Answer")
-                                var zeroIp = false
-                                if (answers != null) {
-                                    for (i in 0 until answers.length()) {
-                                        if (answers.optJSONObject(i)?.optString("data") == "0.0.0.0") {
-                                            zeroIp = true
-                                        }
-                                    }
-                                }
-                                val comments = json.optJSONArray("Comment")
-                                var censored = false
-                                if (comments != null) {
-                                    for (i in 0 until comments.length()) {
-                                        val c = comments.optString(i, "").lowercase(Locale.ROOT)
-                                        if (c.contains("censored") || c.contains("ede(16)") || c.contains("malware") || c.contains("phishing")) {
-                                            censored = true
-                                        }
-                                    }
-                                }
-                                if (zeroIp || censored) {
-                                    cfBlockedRef.set(true)
-                                    cfStatusRef.set("УГРОЗА (заблокирован)")
-                                } else {
-                                    cfStatusRef.set("Чисто")
-                                }
-                            }
-                        } catch (_: Throwable) {
-                        } finally {
-                            conn?.disconnect()
-                            latch.countDown()
-                        }
-                    }.start()
+                if (latchCount > 0) {
+                    val latch = CountDownLatch(latchCount)
 
-                    // 2b. RDAP Domain Age
-                    Thread {
-                        var conn: HttpURLConnection? = null
-                        try {
-                            val regDom = registrableDomain(finalHost)
-                            val enc = URLEncoder.encode(regDom, "UTF-8")
-                            conn = (URL("https://rdap.org/domain/$enc").openConnection() as HttpURLConnection).apply {
-                                connectTimeout = 5500
-                                readTimeout = 5500
-                                setRequestProperty("Accept", "application/rdap+json")
-                                setRequestProperty("User-Agent", "MediaTok-LinkGuard/1.0")
+                    if (detectedTon != null) {
+                        Thread {
+                            var conn: HttpURLConnection? = null
+                            try {
+                                val enc = URLEncoder.encode(detectedTon, "UTF-8")
+                                conn = (URL("https://tonapi.io/v2/accounts/$enc").openConnection() as HttpURLConnection).apply {
+                                    connectTimeout = 5000
+                                    readTimeout = 5000
+                                    setRequestProperty("Accept", "application/json")
+                                    setRequestProperty("User-Agent", "MediaTok-LinkGuard/1.0")
+                                }
+                                if (conn.responseCode == 200) {
+                                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                                    val json = JSONObject(body)
+                                    val nano = json.optString("balance", json.optLong("balance", 0L).toString()).toDoubleOrNull() ?: 0.0
+                                    val tonBal = nano / 1_000_000_000.0
+                                    val st = json.optString("status", "unknown")
+                                    val isScam = json.optBoolean("is_scam", false)
+                                    val tag = json.optString("name", "")
+                                    if (isScam) tonScamRef.set(true)
+                                    val prefix = if (isScam) "СКАМ · " else ""
+                                    val tagPart = if (tag.isNotBlank()) " · $tag" else ""
+                                    tonStatusRef.set(String.format(Locale.US, "%s%.2f TON (%s)%s", prefix, tonBal, st, tagPart))
+                                }
+                            } catch (_: Throwable) {
+                            } finally {
+                                conn?.disconnect()
+                                latch.countDown()
                             }
-                            if (conn.responseCode == 200) {
-                                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                                val events = JSONObject(body).optJSONArray("events")
-                                if (events != null) {
-                                    for (i in 0 until events.length()) {
-                                        val ev = events.optJSONObject(i) ?: continue
-                                        if (ev.optString("eventAction") == "registration") {
-                                            val dateStr = ev.optString("eventDate", "")
-                                            val regMs = parseIsoUtc(dateStr)
-                                            if (regMs > 0L) {
-                                                val days = ((System.currentTimeMillis() - regMs) / 86_400_000L).coerceAtLeast(0L).toInt()
-                                                val shortDate = dateStr.take(10)
-                                                when {
-                                                    days < 14 -> {
-                                                        rdapStatusRef.set("Свежий ($days дн. · $shortDate)")
-                                                        rdapPtsRef.set(45)
-                                                        rdapReasonRef.set("Очень свежий домен (создан $days дн. назад, $shortDate) — частый признак фишинга")
-                                                    }
-                                                    days < 60 -> {
-                                                        rdapStatusRef.set("Новый ($days дн. · $shortDate)")
-                                                        rdapPtsRef.set(25)
-                                                        rdapReasonRef.set("Новый домен (создан $days дн. назад, $shortDate)")
-                                                    }
-                                                    days >= 365 -> rdapStatusRef.set("${days / 365} г. ($shortDate)")
-                                                    else -> rdapStatusRef.set("$days дн. ($shortDate)")
-                                                }
+                        }.start()
+                    }
+
+                    if (doDomainChecks) {
+                        // 2a. Cloudflare Security 1.1.1.2 DoH
+                        Thread {
+                            var conn: HttpURLConnection? = null
+                            try {
+                                val q = URLEncoder.encode(finalHost, "UTF-8")
+                                conn = (URL("https://security.cloudflare-dns.com/dns-query?name=$q&type=A").openConnection() as HttpURLConnection).apply {
+                                    connectTimeout = 5000
+                                    readTimeout = 5000
+                                    setRequestProperty("Accept", "application/dns-json")
+                                }
+                                if (conn.responseCode == 200) {
+                                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                                    val json = JSONObject(body)
+                                    val answers = json.optJSONArray("Answer")
+                                    var zeroIp = false
+                                    if (answers != null) {
+                                        for (i in 0 until answers.length()) {
+                                            if (answers.optJSONObject(i)?.optString("data") == "0.0.0.0") {
+                                                zeroIp = true
                                             }
-                                            break
+                                        }
+                                    }
+                                    val comments = json.optJSONArray("Comment")
+                                    var censored = false
+                                    if (comments != null) {
+                                        for (i in 0 until comments.length()) {
+                                            val c = comments.optString(i, "").lowercase(Locale.ROOT)
+                                            if (c.contains("censored") || c.contains("ede(16)") || c.contains("malware") || c.contains("phishing")) {
+                                                censored = true
+                                            }
+                                        }
+                                    }
+                                    if (zeroIp || censored) {
+                                        cfBlockedRef.set(true)
+                                        cfStatusRef.set("УГРОЗА (заблокирован)")
+                                    } else {
+                                        cfStatusRef.set("Чисто")
+                                    }
+                                }
+                            } catch (_: Throwable) {
+                            } finally {
+                                conn?.disconnect()
+                                latch.countDown()
+                            }
+                        }.start()
+
+                        // 2b. RDAP Domain Age
+                        Thread {
+                            var conn: HttpURLConnection? = null
+                            try {
+                                val regDom = registrableDomain(finalHost)
+                                val enc = URLEncoder.encode(regDom, "UTF-8")
+                                conn = (URL("https://rdap.org/domain/$enc").openConnection() as HttpURLConnection).apply {
+                                    connectTimeout = 5500
+                                    readTimeout = 5500
+                                    setRequestProperty("Accept", "application/rdap+json")
+                                    setRequestProperty("User-Agent", "MediaTok-LinkGuard/1.0")
+                                }
+                                if (conn.responseCode == 200) {
+                                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                                    val events = JSONObject(body).optJSONArray("events")
+                                    if (events != null) {
+                                        for (i in 0 until events.length()) {
+                                            val ev = events.optJSONObject(i) ?: continue
+                                            if (ev.optString("eventAction") == "registration") {
+                                                val dateStr = ev.optString("eventDate", "")
+                                                val regMs = parseIsoUtc(dateStr)
+                                                if (regMs > 0L) {
+                                                    val days = ((System.currentTimeMillis() - regMs) / 86_400_000L).coerceAtLeast(0L).toInt()
+                                                    val shortDate = dateStr.take(10)
+                                                    when {
+                                                        days < 14 -> {
+                                                            rdapStatusRef.set("Свежий ($days дн. · $shortDate)")
+                                                            rdapPtsRef.set(45)
+                                                            rdapReasonRef.set("Очень свежий домен (создан $days дн. назад, $shortDate) — частый признак фишинга")
+                                                        }
+                                                        days < 60 -> {
+                                                            rdapStatusRef.set("Новый ($days дн. · $shortDate)")
+                                                            rdapPtsRef.set(25)
+                                                            rdapReasonRef.set("Новый домен (создан $days дн. назад, $shortDate)")
+                                                        }
+                                                        days >= 365 -> rdapStatusRef.set("${days / 365} г. ($shortDate)")
+                                                        else -> rdapStatusRef.set("$days дн. ($shortDate)")
+                                                    }
+                                                }
+                                                break
+                                            }
                                         }
                                     }
                                 }
+                            } catch (_: Throwable) {
+                            } finally {
+                                conn?.disconnect()
+                                latch.countDown()
                             }
-                        } catch (_: Throwable) {
-                        } finally {
-                            conn?.disconnect()
-                            latch.countDown()
-                        }
-                    }.start()
+                        }.start()
+                    }
 
                     latch.await(6500, TimeUnit.MILLISECONDS)
                 } else {
-                    cfStatusRef.set("Пропущено (IP)")
-                    rdapStatusRef.set("Нет домена")
+                    if (!localPrimary.isIpLogger) {
+                        cfStatusRef.set("Пропущено (IP)")
+                        rdapStatusRef.set("Нет домена")
+                    }
                 }
 
                 val cfBlocked = cfBlockedRef.get()
                 if (cfBlocked) {
                     mergedScore = maxOf(mergedScore, 95)
                     val r = "Домен в базе фишинга/малвари Cloudflare Security (1.1.1.2)!"
+                    if (!mergedReasons.contains(r)) mergedReasons.add(0, r)
+                }
+                if (tonScamRef.get()) {
+                    mergedScore = maxOf(mergedScore, 95)
+                    val r = "TON-кошелёк помечен как SCAM в реестре TonAPI!"
                     if (!mergedReasons.contains(r)) mergedReasons.add(0, r)
                 }
                 val rdapPts = rdapPtsRef.get()
@@ -767,6 +905,7 @@ object MediaTokPhishingInspector {
                     cfStatus = cfStatusRef.get(),
                     cfBlocked = cfBlocked,
                     rdapStatus = rdapStatusRef.get(),
+                    tonStatus = tonStatusRef.get(),
                     reasons = mergedReasons
                 )
                 reportRef.set(updatedText)
