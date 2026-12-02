@@ -232,7 +232,7 @@
     <string name="PassQRNewPassword">Beskytt denne QR-koden med et passord</string>
     <string name="ConfirmNewPassword">Bekreft passord</string>
     <string name="PassQRAbout">Lagrer tilgangsnøkkelen som en kryptert QR-kode. Du kan skanne den for å logge på en annen enhet.</string>
-    <string name="PassQREncryption">Skann med Nagram for å logge inn.</string>
+    <string name="PassQREncryption">Skann med MediaTok for å logge inn.</string>
     <string name="InvalidPassQr">Invalid Passkey QR</string>
     <string name="PassQRPasswordTooShort">Passordet må være minst 8 tegn</string>
     <string name="PassQRPasswordWarning">Sikkerhetsadvarsel: dette passordet er det eneste som beskytter nøkkelen din. Et svakt passord kan sprekkes offline, så bland store bokstaver, små bokstaver og symboler.</string>

@@ -232,7 +232,7 @@
     <string name="PassQRNewPassword">Proteggi questo codice QR con una password</string>
     <string name="ConfirmNewPassword">Conferma Password</string>
     <string name="PassQRAbout">Salva la tua password come codice QR crittografato. Puoi scansionarla per accedere su un altro dispositivo.</string>
-    <string name="PassQREncryption">Scansiona con Nagram per accedere.</string>
+    <string name="PassQREncryption">Scansiona con MediaTok per accedere.</string>
     <string name="InvalidPassQr">Invalid Passkey QR</string>
     <string name="PassQRPasswordTooShort">La password deve contenere almeno 8 caratteri</string>
     <string name="PassQRPasswordWarning">Avviso di sicurezza: questa password è l\'unica cosa che protegge la tua chiave. Una password debole può essere violata offline, quindi mescola maiuscolo, minuscolo, numeri e simboli.</string>

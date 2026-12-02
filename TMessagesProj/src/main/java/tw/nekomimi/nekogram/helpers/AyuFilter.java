@@ -197,11 +197,15 @@ public class AyuFilter {
     }
 
     public static boolean isFiltered(MessageObject msg, MessageObject.GroupedMessages group) {
-        if (!NaConfig.INSTANCE.getRegexFiltersEnabled().Bool()) {
+        if (msg == null) {
             return false;
         }
 
-        if (msg == null) {
+        if (xyz.nextalone.nagram.helper.MediaTokWavesHelper.isAntiCasinoOrKeywordBlockedMessage(msg, group)) {
+            return true;
+        }
+
+        if (!NaConfig.INSTANCE.getRegexFiltersEnabled().Bool()) {
             return false;
         }
 

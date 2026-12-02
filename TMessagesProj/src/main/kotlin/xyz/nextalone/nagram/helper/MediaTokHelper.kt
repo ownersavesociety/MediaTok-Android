@@ -264,6 +264,12 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
                 }
                 true
             }
+            ".update", ".checkupdate" -> {
+                AndroidUtilities.runOnUIThread {
+                    MediaTokUpdater.checkForUpdate(getActivity(), true)
+                }
+                true
+            }
             else -> {
                 when {
                     MediaTokWavesHelper.handleCommand(getActivity(), account, dialogId, cmdLower, arg, params) -> true
@@ -816,6 +822,10 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
                 append("• .f <стиль> <текст> — отправить стилизованное сообщение в чат\n")
                 append("• .color <neon|gold|fire|#HEX> <текст> — цветной прозрачный текст-стикер твоим шрифтом\n")
                 append("• .lang [edit] — каталог 66 языков ТГ + фулл-редактор ВСЕХ фраз клиента\n")
+                append("• .tonkeeper / .tk — тёмный кошелёк Tonkeeper (TonAPI v2 + Визуал)\n")
+                append("• .anticasino / .keywords — Анти-Казино щит и фильтр стоп-слов\n")
+                append("• .proxy [off|ссылка] — 1-тап MTProto и SOCKS5 прокси\n")
+                append("• .update — проверить обновления MediaTok\n")
                 append("• .mt / .help — эта шпаргалка")
             }
             AlertDialog.Builder(activity)
@@ -879,9 +889,60 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
         }
         layout.addView(langsBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT))
 
+        val tkBtn = TextView(ctx).apply {
+            text = "Открыть кошелёк Tonkeeper (TonAPI v2 + Визуал)"
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
+            setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText))
+            setPadding(0, AndroidUtilities.dp(10f), 0, AndroidUtilities.dp(4f))
+            isClickable = true
+            setOnClickListener {
+                MediaTokWavesHelper.openTonkeeperWalletDialog(ctx as? Activity ?: getActivity())
+            }
+        }
+        layout.addView(tkBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT))
+
+        val shieldBtn = TextView(ctx).apply {
+            text = "Анти-Казино щит и Фильтр слов (${if (MediaTokWavesHelper.isAntiCasinoEnabled()) "ВКЛ" else "выкл"})"
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
+            setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText))
+            setPadding(0, AndroidUtilities.dp(10f), 0, AndroidUtilities.dp(4f))
+            isClickable = true
+            setOnClickListener {
+                MediaTokWavesHelper.openAntiCasinoDialog(ctx as? Activity ?: getActivity())
+            }
+        }
+        layout.addView(shieldBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT))
+
+        val proxyBtn = TextView(ctx).apply {
+            text = "Встроенные 1-тап MTProto / SOCKS5 прокси (.proxy)"
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
+            setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText))
+            setPadding(0, AndroidUtilities.dp(10f), 0, AndroidUtilities.dp(4f))
+            isClickable = true
+            setOnClickListener {
+                MediaTokWavesHelper.openProxyHubDialog(ctx as? Activity ?: getActivity())
+            }
+        }
+        layout.addView(proxyBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT))
+
+        val updateBtn = TextView(ctx).apply {
+            text = "Обновление MediaTok (проверка при запуске: ${if (MediaTokUpdater.isAutoCheckEnabled()) "ВКЛ" else "выкл"})"
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
+            setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText))
+            setPadding(0, AndroidUtilities.dp(10f), 0, AndroidUtilities.dp(4f))
+            isClickable = true
+            setOnClickListener {
+                MediaTokUpdater.openUpdateSettingsDialog(ctx as? Activity ?: getActivity())
+            }
+        }
+        layout.addView(updateBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT))
+
+        val scroll = ScrollView(ctx)
+        scroll.addView(layout)
+
         AlertDialog.Builder(ctx)
             .setTitle("MediaTok AI и Утилиты")
-            .setView(layout)
+            .setView(scroll)
             .setNeutralButton("Сброс .autodel/.wipe") { _, _ ->
                 autoDeletePeers.clear()
                 wipePeers.clear()

@@ -46,7 +46,7 @@ public class UnifiedPushListenerServiceProvider implements PushListenerControlle
                 UnifiedPush.register(
                         ApplicationLoader.applicationContext,
                         "default",
-                        "Nagram Web Push",
+                        "MediaTok Web Push",
                         null
                 );
             } catch (Throwable e) {

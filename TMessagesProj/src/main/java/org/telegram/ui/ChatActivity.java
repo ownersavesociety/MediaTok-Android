@@ -39625,6 +39625,13 @@ public class ChatActivity extends BaseFragment implements
                         return -1000;
                     }
                 }
+                if (xyz.nextalone.nagram.helper.MediaTokWavesHelper.hasActiveAntiCasinoOrKeywordFilter()) {
+                    var mtGroup = getGroup(msg.getGroupId());
+                    var mtMsg = mtGroup == null ? msg : mtGroup.findCaptionMessageObject();
+                    if (xyz.nextalone.nagram.helper.MediaTokWavesHelper.isAntiCasinoOrKeywordBlockedMessage(mtMsg != null ? mtMsg : msg, mtGroup)) {
+                        return -1000;
+                    }
+                }
                 // --- AyuGram hook
                 // --- NaGram hook
                 if (msg != null && msg.messageOwner != null && msg.messageOwner.hide) {
@@ -46257,7 +46264,8 @@ public class ChatActivity extends BaseFragment implements
                 int msgId = messages.get(i).getId();
                 if (NekoConfig.ignoreBlocked.Bool() && getMessagesController().blockePeers.indexOfKey(messages.get(i).getSenderId()) >= 0)
                     continue;
-                if (NaConfig.INSTANCE.getRegexFiltersEnabled().Bool() && AyuFilter.isFiltered(messages.get(i), null)) {
+                if ((NaConfig.INSTANCE.getRegexFiltersEnabled().Bool() || xyz.nextalone.nagram.helper.MediaTokWavesHelper.hasActiveAntiCasinoOrKeywordFilter())
+                        && AyuFilter.isFiltered(messages.get(i), null)) {
                     continue;
                 }
                 if (msgId > begin && msgId < end && selectedMessagesIds[0].indexOfKey(msgId) < 0) {

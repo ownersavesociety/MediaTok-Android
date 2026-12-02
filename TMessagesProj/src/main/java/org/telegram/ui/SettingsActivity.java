@@ -1526,11 +1526,11 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             listView.adapter.update(true);
         });
         o.add(R.drawable.msg_retry, LocaleController.getString(R.string.SwitchVersion), () -> {
-            Browser.openUrl(getContext(), "https://github.com/NextAlone/Nagram/releases");
+            Browser.openUrl(getContext(), "https://github.com/ownersavesociety/MediaTok-Android/releases");
         });
 
         o.add(R.drawable.msg_search, LocaleController.getString(R.string.CheckUpdate), () -> {
-            Browser.openUrl(getContext(), "tg://update");
+            xyz.nextalone.nagram.helper.MediaTokUpdater.checkForUpdate(getParentActivity(), true);
         });
 
         String currentChannel = " - ";

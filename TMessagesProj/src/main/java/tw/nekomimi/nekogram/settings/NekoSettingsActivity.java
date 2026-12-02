@@ -60,6 +60,10 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
 
     private int categoriesRow;
     private int mediatokRow;
+    private int mediatokUpdateRow;
+    private int mediatokTonkeeperRow;
+    private int mediatokAntiCasinoRow;
+    private int mediatokProxyRow;
     private int mediatokFontsRow;
     private int mediatokLangsRow;
     private int generalRow;
@@ -100,6 +104,14 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
     protected void onItemClick(View view, int position, float x, float y) {
         if (position == mediatokRow) {
             xyz.nextalone.nagram.helper.MediaTokHelper.openSettingsDialog(getParentActivity());
+        } else if (position == mediatokUpdateRow) {
+            xyz.nextalone.nagram.helper.MediaTokUpdater.openUpdateSettingsDialog(getParentActivity());
+        } else if (position == mediatokTonkeeperRow) {
+            xyz.nextalone.nagram.helper.MediaTokWavesHelper.openTonkeeperWalletDialog(getParentActivity());
+        } else if (position == mediatokAntiCasinoRow) {
+            xyz.nextalone.nagram.helper.MediaTokWavesHelper.openAntiCasinoDialog(getParentActivity());
+        } else if (position == mediatokProxyRow) {
+            xyz.nextalone.nagram.helper.MediaTokWavesHelper.openProxyHubDialog(getParentActivity());
         } else if (position == mediatokFontsRow) {
             xyz.nextalone.nagram.helper.MediaTokFontHelper.openFontStudioDialog(getParentActivity(), 0);
         } else if (position == mediatokLangsRow) {
@@ -123,7 +135,7 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
         } else if (position == sourceCodeRow) {
             Browser.openUrl(getParentActivity(), "https://github.com/ownersavesociety/MediaTok-Android");
         } else if (position == translationRow) {
-            Browser.openUrl(getParentActivity(), "https://xtaolabs.crowdin.com/nagram");
+            Browser.openUrl(getParentActivity(), "https://github.com/ownersavesociety/MediaTok-Android");
         } else if (position == datacenterRow) {
             presentFragment(new DatacenterActivity(0));
         } else if (position == networkLogRow) {
@@ -169,6 +181,10 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
 
         categoriesRow = addRow("categories");
         mediatokRow = addRow("mediatok");
+        mediatokUpdateRow = addRow("mediatok_update");
+        mediatokTonkeeperRow = addRow("mediatok_tonkeeper");
+        mediatokAntiCasinoRow = addRow("mediatok_anticasino");
+        mediatokProxyRow = addRow("mediatok_proxy");
         mediatokFontsRow = addRow("mediatok_fonts");
         mediatokLangsRow = addRow("mediatok_langs");
         generalRow = addRow("general");
@@ -246,6 +262,14 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
                     TextCell textCell = (TextCell) holder.itemView;
                     if (position == mediatokRow) {
                         textCell.setTextAndIcon("MediaTok (AI / Команды / Утилиты)", R.drawable.msg_fave, divider);
+                    } else if (position == mediatokUpdateRow) {
+                        textCell.setTextAndIcon("Обновление (Что нового ⓘ)", R.drawable.msg_download, divider);
+                    } else if (position == mediatokTonkeeperRow) {
+                        textCell.setTextAndIcon("Tonkeeper — Кошелёк 1:1 (TonAPI v2)", R.drawable.msg_premium_liststar, divider);
+                    } else if (position == mediatokAntiCasinoRow) {
+                        textCell.setTextAndIcon("Анти-Казино щит и Фильтр слов", R.drawable.msg_block2, divider);
+                    } else if (position == mediatokProxyRow) {
+                        textCell.setTextAndIcon("Встроенные прокси (MTProto / SOCKS5)", R.drawable.msg_link2, divider);
                     } else if (position == mediatokFontsRow) {
                         textCell.setTextAndIcon("Шрифты MediaTok (80+, редактор .ttf и чат)", R.drawable.msg_theme, divider);
                     } else if (position == mediatokLangsRow) {

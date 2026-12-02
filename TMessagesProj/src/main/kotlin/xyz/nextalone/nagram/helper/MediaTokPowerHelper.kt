@@ -155,8 +155,12 @@ object MediaTokPowerHelper {
                 toast(if (next) "iOS 27 Liquid Glass верхний бар ВКЛ (обнови экран)" else "iOS 27 Liquid Glass верхний бар ВЫКЛ")
                 true
             }
-            ".tonpay", ".tonkeeper", ".xrocket" -> {
+            ".tonpay", ".xrocket" -> {
                 AndroidUtilities.runOnUIThread { openTonPayDialog(activity, arg) }
+                true
+            }
+            ".tonkeeper", ".tk" -> {
+                AndroidUtilities.runOnUIThread { MediaTokWavesHelper.openTonkeeperWalletDialog(activity) }
                 true
             }
             ".jbcheck", ".rootcheck", ".antijb" -> {

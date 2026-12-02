@@ -5,6 +5,9 @@
     <cache-path
         name="cache-media"
         path="media/" />
+    <cache-path
+        name="cache-updates"
+        path="updates/" />
     <files-path
         name="files-media"
         path="media/" />
