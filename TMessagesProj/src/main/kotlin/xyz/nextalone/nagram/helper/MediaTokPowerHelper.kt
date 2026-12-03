@@ -16,6 +16,7 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.text.InputType
+import android.util.Base64
 import android.util.TypedValue
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -39,8 +40,11 @@ import java.io.File
 import java.math.BigDecimal
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
 import java.util.Collections
+import java.util.Date
 import java.util.Locale
 
 object MediaTokPowerHelper {
@@ -253,6 +257,21 @@ object MediaTokPowerHelper {
             }
             ".sessions" -> {
                 showSessionsAuditDialog(activity, account)
+                true
+            }
+            ".clean" -> {
+                val target = arg.ifBlank { readClipboard() }
+                AndroidUtilities.runOnUIThread { showCleanTextDialog(activity, target) }
+                true
+            }
+            ".fragment" -> {
+                val target = arg.ifBlank { readClipboard() }
+                openFragmentLookup(activity, target)
+                true
+            }
+            ".decode" -> {
+                val target = arg.ifBlank { readClipboard() }
+                AndroidUtilities.runOnUIThread { showOfflineDecodeDialog(activity, target) }
                 true
             }
             else -> false
@@ -591,6 +610,109 @@ object MediaTokPowerHelper {
                     .show()
             }
         }
+    }
+
+    private fun showCleanTextDialog(activity: Activity?, rawInput: String) {
+        if (activity == null || activity.isFinishing) return
+        val input = rawInput.trim()
+        if (input.isEmpty()) {
+            toast("Формат: .clean <текст/ссылка> или скопируйте в буфер")
+            return
+        }
+        val invisibleRx = Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2069\\uFEFF\\u00AD]")
+        var hiddenRemoved = 0
+        var cleaned = invisibleRx.replace(input) {
+            hiddenRemoved++
+            ""
+        }
+        var trackersRemoved = 0
+        val urlRx = Regex("https?://[^\\s<>\"'()]+")
+        cleaned = urlRx.replace(cleaned) { m ->
+            val res = MediaTokPhishingInspector.stripTrackingParameters(m.value)
+            trackersRemoved += res.second.size
+            res.first
+        }
+        copyText(cleaned)
+        val summary = "Очищено и скопировано в буфер!\n• Удалено скрытых/Bidi символов: $hiddenRemoved\n• Удалено трекеров в ссылках: $trackersRemoved\n\n$cleaned"
+        AlertDialog.Builder(activity)
+            .setTitle("Чистый текст (.clean)")
+            .setMessage(summary)
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun openFragmentLookup(activity: Activity?, rawQuery: String) {
+        val clean = rawQuery.trim().trimStart('@', '+')
+        if (clean.isEmpty()) {
+            openUrl(activity, "https://fragment.com")
+            return
+        }
+        val url = when {
+            clean.startsWith("888") && clean.all { it.isDigit() } -> "https://fragment.com/number/$clean"
+            clean.matches(Regex("[A-Za-z0-9_]{4,32}")) -> "https://fragment.com/username/$clean"
+            else -> "https://fragment.com/?query=${URLEncoder.encode(clean, "UTF-8")}"
+        }
+        openUrl(activity, url)
+    }
+
+    private fun showOfflineDecodeDialog(activity: Activity?, rawInput: String) {
+        if (activity == null || activity.isFinishing) return
+        val s = rawInput.trim()
+        if (s.isEmpty()) {
+            toast("Формат: .decode <JWT / Base64 / URL>")
+            return
+        }
+        val out = StringBuilder()
+        val jwtParts = s.split('.')
+        if (jwtParts.size == 3) {
+            try {
+                val hdr = String(Base64.decode(jwtParts[0], Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP), Charsets.UTF_8)
+                val pay = String(Base64.decode(jwtParts[1], Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP), Charsets.UTF_8)
+                out.append("JWT Header:\n").append(JSONObject(hdr).toString(2)).append("\n\n")
+                val payObj = JSONObject(pay)
+                out.append("JWT Payload:\n").append(payObj.toString(2))
+                if (payObj.has("exp")) {
+                    val expSec = payObj.optLong("exp", 0L)
+                    if (expSec > 0) {
+                        val dt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(expSec * 1000L))
+                        out.append("\n\nИстекает (exp): ").append(dt)
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        if (out.isEmpty()) {
+            try {
+                if (s.startsWith("{") || s.startsWith("[")) {
+                    out.append("JSON:\n").append(if (s.startsWith("{")) JSONObject(s).toString(2) else JSONArray(s).toString(2))
+                }
+            } catch (_: Throwable) {}
+        }
+        if (out.isEmpty() && s.contains('%')) {
+            try {
+                val dec = URLDecoder.decode(s, "UTF-8")
+                if (dec != s) out.append("URL Decode:\n").append(dec)
+            } catch (_: Throwable) {}
+        }
+        if (out.isEmpty()) {
+            try {
+                val flags = if (s.contains('-') || s.contains('_')) (Base64.URL_SAFE or Base64.NO_PADDING) else Base64.DEFAULT
+                val bytes = Base64.decode(s, flags)
+                val decoded = String(bytes, Charsets.UTF_8)
+                out.append("Base64 Decode (${bytes.size} байт):\n").append(decoded)
+            } catch (_: Throwable) {
+                out.append("Не удалось декодировать как JWT / JSON / URL / Base64.")
+            }
+        }
+        val resText = out.toString()
+        AlertDialog.Builder(activity)
+            .setTitle("Декодер (.decode)")
+            .setMessage(resText)
+            .setPositiveButton("Копировать") { _, _ ->
+                copyText(resText)
+                toast("Скопировано")
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     // MARK: - Tonkeeper + xRocket Transfer by Address with Comment/Memo
