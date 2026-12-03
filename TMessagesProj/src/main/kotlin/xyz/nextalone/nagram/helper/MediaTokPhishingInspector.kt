@@ -246,8 +246,13 @@ object MediaTokPhishingInspector {
             }
             if (removed == 0) return Pair(rawUrl, 0)
             val newQuery = if (kept.isEmpty()) null else kept.joinToString("&")
-            val rebuilt = URI(uri.scheme, uri.rawUserInfo, uri.host, uri.port, uri.rawPath, newQuery, uri.rawFragment).toString()
-            Pair(rebuilt, removed)
+            val sb = StringBuilder()
+            if (!uri.scheme.isNullOrEmpty()) sb.append(uri.scheme).append(':')
+            if (uri.rawAuthority != null) sb.append("//").append(uri.rawAuthority)
+            if (uri.rawPath != null) sb.append(uri.rawPath)
+            if (newQuery != null) sb.append('?').append(newQuery)
+            if (uri.rawFragment != null) sb.append('#').append(uri.rawFragment)
+            Pair(sb.toString(), removed)
         } catch (_: Throwable) {
             Pair(rawUrl, 0)
         }
@@ -262,7 +267,7 @@ object MediaTokPhishingInspector {
             val code = ch.code
             if (code in 0x202A..0x202E || code in 0x2066..0x2069) {
                 bidiCount++
-            } else if (code == 0x200B || code == 0x200C || code == 0x200D || code == 0x2060 || code == 0xFEFF) {
+            } else if (code == 0x200B || code == 0x200C || code == 0x2060 || code == 0xFEFF) {
                 zwCount++
             }
         }
@@ -288,7 +293,7 @@ object MediaTokPhishingInspector {
 
     @JvmStatic
     fun extractTonAddress(text: String): String? {
-        val match = Regex("""(?:^|[\s,;()\[\]<>"'])((?:EQ|UQ)[A-Za-z0-9_-]{46})(?:$|[\s,;()\[\]<>"'])""").find(text)
+        val match = Regex("(?<![A-Za-z0-9_-])((?:EQ|UQ)[A-Za-z0-9_-]{46})(?![A-Za-z0-9_-])").find(text)
         return match?.groupValues?.getOrNull(1)
     }
 

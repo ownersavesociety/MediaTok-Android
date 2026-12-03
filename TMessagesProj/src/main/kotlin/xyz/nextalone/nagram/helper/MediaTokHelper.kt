@@ -173,10 +173,13 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
             val poisonWarn = MediaTokPowerHelper.checkOutgoingCryptoAddressPoisoning(raw)
             if (poisonWarn != null) {
                 val act = getActivity()
-                if (act != null && !act.isFinishing) {
+                if (act != null && !act.isFinishing && !act.isDestroyed) {
+                    val weakAct = java.lang.ref.WeakReference(act)
                     val dlg = params.peer
                     AndroidUtilities.runOnUIThread {
-                        AlertDialog.Builder(act)
+                        val uiAct = weakAct.get()
+                        if (uiAct == null || uiAct.isFinishing || uiAct.isDestroyed) return@runOnUIThread
+                        AlertDialog.Builder(uiAct)
                             .setTitle("⚠️ Защита буфера (#3004)")
                             .setMessage(poisonWarn)
                             .setPositiveButton("Отправить всё равно") { _, _ ->
@@ -1038,7 +1041,7 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
         replyToTopMsg: MessageObject?
     ) {
         val activity = getActivity()
-        if (activity == null) {
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
             toast(body)
             return
         }

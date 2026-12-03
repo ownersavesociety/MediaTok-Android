@@ -2248,9 +2248,10 @@ object MediaTokWavesHelper {
     }
 
     private fun showInfoDialog(activity: Activity?, title: String, message: String) {
+        val weakAct = java.lang.ref.WeakReference(activity)
         AndroidUtilities.runOnUIThread {
-            val ctx = activity
-            if (ctx == null) {
+            val ctx = weakAct.get()
+            if (ctx == null || ctx.isFinishing || ctx.isDestroyed) {
                 toast("$title: $message")
                 return@runOnUIThread
             }

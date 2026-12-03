@@ -498,7 +498,7 @@ object MediaTokPowerHelper {
     @JvmStatic
     fun extractCryptoAddresses(text: String): List<Pair<String, String>> {
         val patterns = listOf(
-            "TON" to Regex("\\b[EU]Q[A-Za-z0-9_-]{46}\\b"),
+            "TON" to Regex("(?<![A-Za-z0-9_-])([EU]Q[A-Za-z0-9_-]{46})(?![A-Za-z0-9_-])"),
             "EVM" to Regex("\\b0x[0-9a-fA-F]{40}\\b"),
             "TRON" to Regex("\\bT[1-9A-HJ-NP-Za-km-z]{33}\\b")
         )
@@ -565,12 +565,14 @@ object MediaTokPowerHelper {
     }
 
     private fun showSessionsAuditDialog(activity: Activity?, account: Int) {
-        if (activity == null || activity.isFinishing) return
+        if (activity == null || activity.isFinishing || activity.isDestroyed) return
+        val weakAct = java.lang.ref.WeakReference(activity)
         toast("Загружаем активные сессии Telegram…")
         val req = TL_account.getAuthorizations()
         ConnectionsManager.getInstance(account).sendRequest(req) { response, error ->
             AndroidUtilities.runOnUIThread {
-                if (activity.isFinishing) return@runOnUIThread
+                val act = weakAct.get()
+                if (act == null || act.isFinishing || act.isDestroyed) return@runOnUIThread
                 if (error != null || response !is TL_account.authorizations) {
                     toast("Ошибка загрузки сессий: ${error?.text ?: "unknown"}")
                     return@runOnUIThread
@@ -603,7 +605,7 @@ object MediaTokPowerHelper {
                     append("Сторонних сессий: ").append(foreignCount).append(" (Web/Desktop: ").append(webDesktopCount).append(")\n\n")
                     if (lines.isEmpty()) append("Других активных сессий нет.") else append(lines.take(15).joinToString("\n"))
                 }
-                AlertDialog.Builder(activity)
+                AlertDialog.Builder(act)
                     .setTitle("Аудит сессий и 24ч защита (#3195)")
                     .setMessage(body)
                     .setNegativeButton("Закрыть", null)
@@ -910,10 +912,12 @@ object MediaTokPowerHelper {
                 }
                 val out = lines.joinToString("\n")
                 if (out.isNotEmpty()) {
-                    copyText(out)
+                    val weakAct = java.lang.ref.WeakReference(activity)
                     AndroidUtilities.runOnUIThread {
-                        if (activity != null && !activity.isFinishing) {
-                            AlertDialog.Builder(activity)
+                        copyText(out)
+                        val act = weakAct.get()
+                        if (act != null && !act.isFinishing && !act.isDestroyed) {
+                            AlertDialog.Builder(act)
                                 .setTitle("Ссылки на трек (скопировано)")
                                 .setMessage(out)
                                 .setPositiveButton("Отправить в чат") { _, _ ->
@@ -953,13 +957,25 @@ object MediaTokPowerHelper {
     }
 
     private fun readClipboard(): String {
-        val cm = ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        return cm?.primaryClip?.getItemAt(0)?.coerceToText(ApplicationLoader.applicationContext)?.toString().orEmpty()
+        return try {
+            val cm = ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = cm?.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0)?.coerceToText(ApplicationLoader.applicationContext)?.toString().orEmpty()
+            } else {
+                ""
+            }
+        } catch (_: Throwable) {
+            ""
+        }
     }
 
     private fun copyText(text: String) {
-        val cm = ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText("MediaTok", text))
+        try {
+            val cm = ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("MediaTok", text))
+        } catch (_: Throwable) {
+        }
     }
 
     private fun openUrl(activity: Activity?, url: String) {
