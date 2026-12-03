@@ -629,7 +629,7 @@ object MediaTokPowerHelper {
         val urlRx = Regex("https?://[^\\s<>\"'()]+")
         cleaned = urlRx.replace(cleaned) { m ->
             val res = MediaTokPhishingInspector.stripTrackingParameters(m.value)
-            trackersRemoved += res.second.size
+            trackersRemoved += res.second
             res.first
         }
         copyText(cleaned)
