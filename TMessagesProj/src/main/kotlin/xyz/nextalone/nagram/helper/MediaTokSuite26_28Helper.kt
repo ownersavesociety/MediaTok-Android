@@ -1432,14 +1432,15 @@ object MediaTokSuite26_28Helper {
 
     // MARK: - Wave 27 Tools (Pro, P2P, Finance, Wishlist, MindMap, Ollama LAN)
 
-    private fun openMediaTokProDialog(activity: Activity) {
+    private fun openMediaTokProDialog(activity: Activity?) {
         if (!isActivityAlive(activity)) return
+        val act = activity!!
         val nowSec = System.currentTimeMillis() / 1000L
         val trialUntil = prefs().getLong(KEY_PRO_TRIAL_UNTIL, 0L)
         val hasToken = prefs().getString(KEY_PRO_TOKEN, "").orEmpty().startsWith("MTPRO1.")
         val active = hasToken || trialUntil > nowSec
 
-        val input = EditTextBoldCursor(activity).apply {
+        val input = EditTextBoldCursor(act).apply {
             hint = "Ключ MTPRO1... (необязательно)"
             setText(prefs().getString(KEY_PRO_TOKEN, "").orEmpty())
             isSingleLine = true
@@ -1453,7 +1454,7 @@ object MediaTokSuite26_28Helper {
         } else {
             "Статус: Доступен бесплатный 7-дневный триал всех Pro-функций"
         }
-        AlertDialog.Builder(activity)
+        AlertDialog.Builder(act)
             .setTitle("MediaTok Pro")
             .setMessage(statusText)
             .setView(input)
@@ -1474,9 +1475,9 @@ object MediaTokSuite26_28Helper {
             .show()
     }
 
-    private fun openP2PCalculatorDialog(activity: Activity, initialArg: String) {
+    private fun openP2PCalculatorDialog(activity: Activity?, initialArg: String) {
         if (!isActivityAlive(activity)) return
-        val weakAct = WeakReference(activity)
+        val weakAct = WeakReference(activity!!)
         val initAmt = initialArg.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 10.0
 
         refreshLiveRatesAsync {
@@ -1527,8 +1528,9 @@ object MediaTokSuite26_28Helper {
         }
     }
 
-    private fun openFinanceGoalsDialog(activity: Activity) {
+    private fun openFinanceGoalsDialog(activity: Activity?) {
         if (!isActivityAlive(activity)) return
+        val act = activity!!
         val raw = prefs().getString(KEY_FINANCE_GOALS, "[]").orEmpty()
         val arr = try { JSONArray(raw) } catch (_: Throwable) { JSONArray() }
         val lines = ArrayList<String>()
@@ -1541,18 +1543,18 @@ object MediaTokSuite26_28Helper {
             lines.add("• $name: $saved / $target TON ($pct%)")
         }
 
-        val layout = LinearLayout(activity).apply {
+        val layout = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             val p = AndroidUtilities.dp(20f)
             setPadding(p, AndroidUtilities.dp(8f), p, AndroidUtilities.dp(4f))
         }
-        val listTv = TextView(activity).apply {
+        val listTv = TextView(act).apply {
             text = if (lines.isEmpty()) "Целей пока нет. Добавьте новую ниже (формат: Название | Накоплено | Цель в TON):" else lines.joinToString("\n")
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
             setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
             setPadding(0, 0, 0, AndroidUtilities.dp(8f))
         }
-        val input = EditTextBoldCursor(activity).apply {
+        val input = EditTextBoldCursor(act).apply {
             hint = "Например: MacBook | 45 | 300"
             isSingleLine = true
             setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
@@ -1560,7 +1562,7 @@ object MediaTokSuite26_28Helper {
         layout.addView(listTv)
         layout.addView(input)
 
-        AlertDialog.Builder(activity)
+        AlertDialog.Builder(act)
             .setTitle("Личные крипто-цели (.finance)")
             .setView(layout)
             .setNeutralButton("Очистить") { _, _ ->
@@ -1587,8 +1589,9 @@ object MediaTokSuite26_28Helper {
             .show()
     }
 
-    private fun openGiftWishlistDialog(activity: Activity, account: Int, dialogId: Long) {
+    private fun openGiftWishlistDialog(activity: Activity?, account: Int, dialogId: Long) {
         if (!isActivityAlive(activity)) return
+        val act = activity!!
         val targetPeer = if (dialogId > 0L) dialogId else UserConfig.getInstance(account).getClientUserId()
         val raw = prefs().getString("${KEY_WISHLIST_JSON}_$targetPeer", "[]").orEmpty()
         val arr = try { JSONArray(raw) } catch (_: Throwable) { JSONArray() }
@@ -1598,18 +1601,18 @@ object MediaTokSuite26_28Helper {
             if (item.isNotEmpty()) lines.add("${i + 1}. 🎀 $item")
         }
 
-        val layout = LinearLayout(activity).apply {
+        val layout = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             val p = AndroidUtilities.dp(20f)
             setPadding(p, AndroidUtilities.dp(8f), p, AndroidUtilities.dp(4f))
         }
-        val tv = TextView(activity).apply {
+        val tv = TextView(act).apply {
             text = if (lines.isEmpty()) "Вишлист подарков пуст." else lines.joinToString("\n")
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
             setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
             setPadding(0, 0, 0, AndroidUtilities.dp(8f))
         }
-        val input = EditTextBoldCursor(activity).apply {
+        val input = EditTextBoldCursor(act).apply {
             hint = "Желаемый подарок (напр. Plush Pepe / Heart Locket)"
             isSingleLine = true
             setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
@@ -1617,7 +1620,7 @@ object MediaTokSuite26_28Helper {
         layout.addView(tv)
         layout.addView(input)
 
-        AlertDialog.Builder(activity)
+        AlertDialog.Builder(act)
             .setTitle("Вишлист подарков (.wishlist)")
             .setView(layout)
             .setNeutralButton("Синхр. облако") { _, _ ->
@@ -1693,11 +1696,12 @@ object MediaTokSuite26_28Helper {
         }.trimEnd()
     }
 
-    private fun openMindMapDialog(activity: Activity, account: Int, dialogId: Long, initialText: String) {
+    private fun openMindMapDialog(activity: Activity?, account: Int, dialogId: Long, initialText: String) {
         if (!isActivityAlive(activity)) return
+        val act = activity!!
         if (initialText.isNotBlank()) {
             val tree = buildMindMapTree(initialText)
-            AlertDialog.Builder(activity)
+            AlertDialog.Builder(act)
                 .setTitle("Майндмэп (.mindmap)")
                 .setMessage(tree)
                 .setNeutralButton("В чат") { _, _ ->
@@ -1713,7 +1717,7 @@ object MediaTokSuite26_28Helper {
                 .show()
             return
         }
-        val input = EditTextBoldCursor(activity).apply {
+        val input = EditTextBoldCursor(act).apply {
             hint = "Вставьте текст или пункты для построения схемы…"
             minLines = 3
             maxLines = 6
@@ -1722,12 +1726,12 @@ object MediaTokSuite26_28Helper {
             val p = AndroidUtilities.dp(20f)
             setPadding(p, AndroidUtilities.dp(10f), p, AndroidUtilities.dp(6f))
         }
-        AlertDialog.Builder(activity)
+        AlertDialog.Builder(act)
             .setTitle("Генератор Майндмэпов (.mindmap)")
             .setView(input)
             .setPositiveButton("Построить") { _, _ ->
                 val txt = input.text?.toString().orEmpty()
-                openMindMapDialog(activity, account, dialogId, txt.ifBlank { "План проекта. Этап 1. Этап 2. Релиз." })
+                openMindMapDialog(act, account, dialogId, txt.ifBlank { "План проекта. Этап 1. Этап 2. Релиз." })
             }
             .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
             .show()
@@ -1764,26 +1768,27 @@ object MediaTokSuite26_28Helper {
         }
     }
 
-    private fun openOllamaConfigDialog(activity: Activity, account: Int, dialogId: Long) {
+    private fun openOllamaConfigDialog(activity: Activity?, account: Int, dialogId: Long) {
         if (!isActivityAlive(activity)) return
-        val layout = LinearLayout(activity).apply {
+        val act = activity!!
+        val layout = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             val p = AndroidUtilities.dp(20f)
             setPadding(p, AndroidUtilities.dp(8f), p, AndroidUtilities.dp(4f))
         }
-        val epF = EditTextBoldCursor(activity).apply {
+        val epF = EditTextBoldCursor(act).apply {
             hint = "LAN URL (напр. http://192.168.1.10:11434)"
             setText(prefs().getString(KEY_OLLAMA_ENDPOINT, "http://127.0.0.1:11434").orEmpty())
             isSingleLine = true
             setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
         }
-        val modelF = EditTextBoldCursor(activity).apply {
+        val modelF = EditTextBoldCursor(act).apply {
             hint = "Модель (напр. llama3.2)"
             setText(prefs().getString(KEY_OLLAMA_MODEL, "llama3.2").orEmpty())
             isSingleLine = true
             setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
         }
-        val promptF = EditTextBoldCursor(activity).apply {
+        val promptF = EditTextBoldCursor(act).apply {
             hint = "Запрос к локальной модели (необязательно)"
             isSingleLine = true
             setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
@@ -1792,7 +1797,7 @@ object MediaTokSuite26_28Helper {
         layout.addView(modelF)
         layout.addView(promptF)
 
-        AlertDialog.Builder(activity)
+        AlertDialog.Builder(act)
             .setTitle("Локальный ИИ Ollama (.ollama)")
             .setView(layout)
             .setNeutralButton("Проверить модели") { _, _ ->
@@ -1835,7 +1840,7 @@ object MediaTokSuite26_28Helper {
                 prefs().edit().putString(KEY_OLLAMA_ENDPOINT, ep).putString(KEY_OLLAMA_MODEL, mod).apply()
                 val q = promptF.text?.toString()?.trim().orEmpty()
                 if (q.isNotEmpty()) {
-                    runOllamaGenerate(activity, account, dialogId, q)
+                    runOllamaGenerate(act, account, dialogId, q)
                 } else {
                     toast("Настройки Ollama сохранены")
                 }
