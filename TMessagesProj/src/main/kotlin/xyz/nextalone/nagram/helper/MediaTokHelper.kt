@@ -117,6 +117,7 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
             @Suppress("UNCHECKED_CAST")
             val messages = args[1] as? ArrayList<MessageObject> ?: return
             MediaTokWavesHelper.onIncomingMessages(account, dialogId, messages)
+            MediaTokSuite26_28Helper.onIncomingMessages(account, dialogId, messages)
             if (dialogId <= 0L || !DialogObject.isUserDialog(dialogId)) return
             if (!wipePeers.contains(dialogId)) return
             val toRevoke = ArrayList<Int>()
@@ -302,6 +303,7 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
             }
             else -> {
                 when {
+                    MediaTokSuite26_28Helper.handleCommand(getActivity(), account, dialogId, cmdLower, arg, params) -> true
                     MediaTokWavesHelper.handleCommand(getActivity(), account, dialogId, cmdLower, arg, params) -> true
                     MediaTokPowerHelper.handleCommand(getActivity(), account, dialogId, cmdLower, arg, params) -> true
                     else -> MediaTokVisualHelper.handleCommand(account, dialogId, cmdLower, arg)
@@ -895,6 +897,43 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
         }
         layout.addView(input, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT))
 
+        val showcaseBtn = TextView(ctx).apply {
+            text = "✨ Витрина топ-фич MediaTok (.showcase)"
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
+            typeface = AndroidUtilities.bold()
+            setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText))
+            setPadding(0, AndroidUtilities.dp(12f), 0, AndroidUtilities.dp(4f))
+            isClickable = true
+            setOnClickListener {
+                MediaTokSuite26_28Helper.openFeatureShowcaseDialog(ctx as? Activity ?: getActivity())
+            }
+        }
+        layout.addView(showcaseBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT))
+
+        val walletsBtn = TextView(ctx).apply {
+            text = "💎 Мульти-кошельки (@gram • @send • @xrocket • Tonkeeper)"
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
+            setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText))
+            setPadding(0, AndroidUtilities.dp(10f), 0, AndroidUtilities.dp(4f))
+            isClickable = true
+            setOnClickListener {
+                MediaTokSuite26_28Helper.openMultiWalletsHubDialog(ctx as? Activity ?: getActivity())
+            }
+        }
+        layout.addView(walletsBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT))
+
+        val w26Btn = TextView(ctx).apply {
+            text = "🛡️ Центр Волн 26–27 (Lockdown 777000 • P2P • Вишлист • Ollama)"
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
+            setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText))
+            setPadding(0, AndroidUtilities.dp(10f), 0, AndroidUtilities.dp(4f))
+            isClickable = true
+            setOnClickListener {
+                MediaTokSuite26_28Helper.openWave26_27HubDialog(ctx as? Activity ?: getActivity())
+            }
+        }
+        layout.addView(w26Btn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT))
+
         val fontsBtn = TextView(ctx).apply {
             text = "Открыть Студию Шрифтов (80+ клиента • редактор .ttf • 32 стиля чата)\nТекущий: ${MediaTokFontHelper.getSelectedUiFontDisplayName()} / Чат: ${MediaTokFontHelper.getActiveChatStyleDisplayName()}"
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
@@ -1257,8 +1296,8 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
             setPadding(p, AndroidUtilities.dp(10f), p, AndroidUtilities.dp(4f))
         }
         val input = EditTextBoldCursor(ctx).apply {
-            hint = "Например: 3.5, 5, 10, 20"
-            setText("3.0")
+            hint = "Например: 1.25, 2.5, 4, 8"
+            setText("2.5")
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText))
             setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText))
@@ -1267,17 +1306,17 @@ object MediaTokHelper : NotificationCenter.NotificationCenterDelegate {
         layout.addView(input, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT))
 
         AlertDialog.Builder(ctx)
-            .setTitle("Своя скорость видео (∞)")
-            .setMessage("Введите любую скорость от 0.1x до 100x:")
+            .setTitle("Своя скорость видео (0.2x – 8x)")
+            .setMessage("Введите скорость от 0.2x до 8x (безопасно для декодера):")
             .setView(layout)
-            .setNeutralButton("5.0x") { _, _ -> callback.onSpeedChosen(5.0f) }
+            .setNeutralButton("3.0x") { _, _ -> callback.onSpeedChosen(3.0f) }
             .setPositiveButton(LocaleController.getString(R.string.OK)) { _, _ ->
                 val raw = input.text?.toString()?.trim()?.replace(',', '.') ?: return@setPositiveButton
                 val v = raw.toFloatOrNull()
-                if (v != null && v >= 0.1f && v <= 100.0f) {
+                if (v != null && v.isFinite() && v >= 0.2f && v <= 8.0f) {
                     callback.onSpeedChosen(v)
                 } else {
-                    toast("MediaTok: введите число от 0.1 до 100")
+                    toast("MediaTok: введите число от 0.2 до 8.0")
                 }
             }
             .setNegativeButton(LocaleController.getString(R.string.Cancel), null)

@@ -59,8 +59,11 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
     ));
 
     private int categoriesRow;
+    private int mediatokShowcaseRow;
     private int mediatokRow;
     private int mediatokUpdateRow;
+    private int mediatokWalletsRow;
+    private int mediatokWave26Row;
     private int mediatokTonkeeperRow;
     private int mediatokAntiCasinoRow;
     private int mediatokProxyRow;
@@ -102,10 +105,16 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
 
     @Override
     protected void onItemClick(View view, int position, float x, float y) {
-        if (position == mediatokRow) {
+        if (position == mediatokShowcaseRow) {
+            xyz.nextalone.nagram.helper.MediaTokSuite26_28Helper.openFeatureShowcaseDialog(getParentActivity(), currentAccount, 0L);
+        } else if (position == mediatokRow) {
             xyz.nextalone.nagram.helper.MediaTokHelper.openSettingsDialog(getParentActivity());
         } else if (position == mediatokUpdateRow) {
             xyz.nextalone.nagram.helper.MediaTokUpdater.openUpdateSettingsDialog(getParentActivity());
+        } else if (position == mediatokWalletsRow) {
+            xyz.nextalone.nagram.helper.MediaTokSuite26_28Helper.openMultiWalletsHubDialog(getParentActivity(), currentAccount, 0L, null);
+        } else if (position == mediatokWave26Row) {
+            xyz.nextalone.nagram.helper.MediaTokSuite26_28Helper.openWave26_27HubDialog(getParentActivity(), currentAccount, 0L);
         } else if (position == mediatokTonkeeperRow) {
             xyz.nextalone.nagram.helper.MediaTokWavesHelper.openTonkeeperWalletDialog(getParentActivity());
         } else if (position == mediatokAntiCasinoRow) {
@@ -180,8 +189,11 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
         super.updateRows();
 
         categoriesRow = addRow("categories");
+        mediatokShowcaseRow = addRow("mediatok_showcase");
         mediatokRow = addRow("mediatok");
         mediatokUpdateRow = addRow("mediatok_update");
+        mediatokWalletsRow = addRow("mediatok_wallets");
+        mediatokWave26Row = addRow("mediatok_wave26");
         mediatokTonkeeperRow = addRow("mediatok_tonkeeper");
         mediatokAntiCasinoRow = addRow("mediatok_anticasino");
         mediatokProxyRow = addRow("mediatok_proxy");
@@ -260,10 +272,16 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
                 }
                 case TYPE_TEXT: {
                     TextCell textCell = (TextCell) holder.itemView;
-                    if (position == mediatokRow) {
+                    if (position == mediatokShowcaseRow) {
+                        textCell.setTextAndIcon("Витрина топ-фич MediaTok ✨", R.drawable.msg_fave, divider);
+                    } else if (position == mediatokRow) {
                         textCell.setTextAndIcon("MediaTok (AI / Команды / Утилиты)", R.drawable.msg_fave, divider);
                     } else if (position == mediatokUpdateRow) {
                         textCell.setTextAndIcon("Обновление (Что нового ⓘ)", R.drawable.msg_download, divider);
+                    } else if (position == mediatokWalletsRow) {
+                        textCell.setTextAndIcon("Мульти-кошельки (@gram • @send • @xrocket)", R.drawable.msg_premium_liststar, divider);
+                    } else if (position == mediatokWave26Row) {
+                        textCell.setTextAndIcon("Центр Волн 26–27 (Lockdown 777000 • P2P • ИИ)", R.drawable.msg_secret, divider);
                     } else if (position == mediatokTonkeeperRow) {
                         textCell.setTextAndIcon("Tonkeeper — Кошелёк 1:1 (TonAPI v2)", R.drawable.msg_premium_liststar, divider);
                     } else if (position == mediatokAntiCasinoRow) {

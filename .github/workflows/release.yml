@@ -97,5 +97,5 @@ jobs:
           gh release delete "$TAG" --repo "${{ github.repository }}" --yes || true
           gh release create "$TAG" dist/*.apk \
             --repo "${{ github.repository }}" \
-            --title "MediaTok Android Build #${{ github.run_number }}" \
-            --notes "MediaTok Android signed APK (arm64-v8a for modern phones, armeabi-v7a for older 32-bit devices). Commands: .mt, .ai, .tldr, .tr, .fix, .tone, .autodel, .delme, .wipe."
+            --title "MediaTok Android Build #${{ github.run_number }} (Parity v28)" \
+            --notes "MediaTok Android signed APK (arm64-v8a & armeabi-v7a) — full iOS/Windows Waves 1–28 parity: Feature Showcase (.showcase), Multi-Wallets (@gram, @send CryptoBot API, @xrocket Rocket Pay API, Tonkeeper TonAPI v2), Wave 26–27 Security & Tools (.lockdown 777000, .adminlog, .giveaways, .hidetag, .p2p, .finance, .wishlist, .mindmap, .ollama LAN), 80+ Fonts, 66 Lang Packs, safe 0.2x–8x player."

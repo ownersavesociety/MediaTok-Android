@@ -69,7 +69,7 @@ public class SpeedButtonsLayout extends LinearLayout {
         item.setSelectorColor(0x0fffffff);
         speedItems[4] = item;
 
-        ActionBarMenuSubItem customSpeedItem = ActionBarMenuItem.addItem(this, R.drawable.msg_speed_superfast, "Своя скорость (∞)…", false, null);
+        ActionBarMenuSubItem customSpeedItem = ActionBarMenuItem.addItem(this, R.drawable.msg_speed_superfast, "Своя скорость (0.2x – 8x)…", false, null);
         customSpeedItem.setColors(0xfffafafa, 0xfffafafa);
         customSpeedItem.setOnClickListener((view) -> {
             xyz.nextalone.nagram.helper.MediaTokHelper.showCustomVideoSpeedDialog(context, (customSpeed) -> {

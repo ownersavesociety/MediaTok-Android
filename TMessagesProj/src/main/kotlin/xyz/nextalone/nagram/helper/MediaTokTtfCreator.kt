@@ -333,13 +333,14 @@ object MediaTokTtfCreator {
         cmap.writeShort(3); cmap.writeShort(1); cmap.writeInt(20)
         cmap.write(fmt4Bytes)
 
-        // name table
-        val safePs = fontName.filter { it.isLetterOrDigit() && it.code < 128 }.ifEmpty { "MediaTokCustom" }
+        // name table (cap lengths so UInt16 writeShort never wraps)
+        val safeFontName = fontName.trim().take(64).ifEmpty { "MediaTokCustom" }
+        val safePs = safeFontName.filter { it.isLetterOrDigit() && it.code < 128 }.take(34).ifEmpty { "MediaTokCustom" }
         val namePairs = listOf(
-            1 to fontName,
+            1 to safeFontName,
             2 to "Regular",
             3 to "MediaTok-$safePs",
-            4 to fontName,
+            4 to safeFontName,
             5 to "Version 1.0",
             6 to safePs
         )

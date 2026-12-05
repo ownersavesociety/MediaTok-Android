@@ -301,19 +301,25 @@ object MediaTokPhishingInspector {
         val trimmed = rawUrl.trim()
         try {
             val uri = URI(trimmed)
-            if (!uri.host.isNullOrBlank()) return uri.host.lowercase(Locale.ROOT)
+            if (!uri.host.isNullOrBlank()) return uri.host.lowercase(Locale.ROOT).trimEnd('.')
         } catch (_: Throwable) {
         }
         var s = trimmed.lowercase(Locale.ROOT)
         val sc = s.indexOf("://")
         if (sc >= 0) s = s.substring(sc + 3)
-        val at = s.lastIndexOf('@')
-        if (at >= 0) s = s.substring(at + 1)
-        for (sep in charArrayOf('/', '?', '#', ':')) {
+        for (sep in charArrayOf('/', '?', '#')) {
             val idx = s.indexOf(sep)
             if (idx >= 0) s = s.substring(0, idx)
         }
-        return s
+        val at = s.lastIndexOf('@')
+        if (at >= 0) s = s.substring(at + 1)
+        if (s.startsWith("[")) {
+            val rb = s.indexOf(']')
+            if (rb > 1) return s.substring(1, rb).trimEnd('.')
+        }
+        val colon = s.indexOf(':')
+        if (colon >= 0) s = s.substring(0, colon)
+        return s.trimEnd('.')
     }
 
     private fun registrableDomain(host: String): String {

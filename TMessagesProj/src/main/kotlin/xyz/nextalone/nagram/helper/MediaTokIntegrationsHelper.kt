@@ -1085,9 +1085,19 @@ object MediaTokIntegrationsHelper {
     }
 
     private fun verifySteamOpenIdCallback(uri: Uri, account: Int, dialogId: Long, onLinked: () -> Unit) {
-        val claimedId = uri.getQueryParameter("openid.claimed_id").orEmpty()
-        val steamId64 = claimedId.substringAfterLast('/')
-        if (steamId64.isEmpty() || !steamId64.all { it.isDigit() }) {
+        val claimedId = uri.getQueryParameter("openid.claimed_id").orEmpty().trim()
+        val opEndpoint = uri.getQueryParameter("openid.op_endpoint").orEmpty().trim()
+        val returnTo = uri.getQueryParameter("openid.return_to").orEmpty().trim()
+        val expectedPrefix = "https://steamcommunity.com/openid/id/"
+        if (!claimedId.startsWith(expectedPrefix) ||
+            opEndpoint != "https://steamcommunity.com/openid/login" ||
+            !returnTo.startsWith("https://mediatok.local/steam-openid")
+        ) {
+            toast("Некорректный ответ OpenID от Steam")
+            return
+        }
+        val steamId64 = claimedId.removePrefix(expectedPrefix)
+        if (steamId64.length !in 15..22 || !steamId64.all { it.isDigit() }) {
             toast("Steam не вернул идентификатор аккаунта")
             return
         }
@@ -1112,8 +1122,10 @@ object MediaTokIntegrationsHelper {
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 }
                 conn.outputStream.use { it.write(form.toString().toByteArray(Charsets.UTF_8)) }
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                if (body.contains("is_valid:true")) {
+                val status = conn.responseCode
+                val body = if (status == 200) conn.inputStream.bufferedReader().use { it.readText() } else ""
+                val isValid = status == 200 && body.lineSequence().any { it.trim() == "is_valid:true" }
+                if (isValid) {
                     val url = "https://steamcommunity.com/profiles/$steamId64"
                     AndroidUtilities.runOnUIThread {
                         val cur = getIntegrations(dialogId).copy()
